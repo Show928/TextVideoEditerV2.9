@@ -1,0 +1,9 @@
+exclude:
+  - ".github"
+  - "設計md"
+  - "開発履歴"
+  - "README.md"
+  - "Gemfile"
+  - "Gemfile.lock"
+  - "node_modules"
+  - "vendor"

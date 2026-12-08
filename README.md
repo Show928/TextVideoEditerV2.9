@@ -16,7 +16,7 @@
 
 ## 現在の正本（2026-12-08）
 
-- 運用ブランチ：`main` のみ
+- 運用ブランチ：`main` のみ（旧featureブランチ削除済み）
 - アプリ版数：V2.9.148
 - 正本：ルートの `index.html`
 - index.html：3,642,724 bytes
@@ -27,12 +27,9 @@
 - 配布に必要な2ファイル合計：4,037,251 bytes
 - Mediabunnyの版数、MPL-2.0表示、gzip遅延読み込み方式は維持
 
-## ブランチ一本化の実施結果
+## ブランチ一本化
 
-- 旧ブランチ `feature/v2.9.148-preview-transform` の固有差分は、削除前に `開発履歴/` と `設計md/開発履歴/` へ保管。
-- GitHub Actions Run ID `48025800820` で旧ブランチの削除に成功。
-- GitHubのブランチ一覧を再取得し、`main` のみであることを確認。
-- Pull Request #1はmainへの直接取り込み後にクローズ（マージはしていない）。
+旧ブランチ `feature/v2.9.148-preview-transform` の内容は削除前に `開発履歴/` と `設計md/開発履歴/` へ保管しました。GitHub Actions Run ID `48025800820` でref削除に成功し、その後のブランチ一覧には `main` のみが残っています。Pull Request #1はmainへの直接取り込み後にクローズ（マージはしていません）。
 
 ## V2.9.148の実装内容
 
@@ -48,11 +45,11 @@
 
 ## GitHub Pages
 
-`.github/workflows/deploy-pages.yml` により、mainへのpushごとにルートの `index.html` と `mediabunny-1.65.2.gz.js` をGitHub Pagesへ公開する設定です。
+GitHub Pagesは `main` ブランチのルートを公開元として設定されており、mainへのpush時にGitHub標準の `pages build and deployment` が実行されます。最新の成功実行はRun ID `48026544750` で、main HEAD `87a6f6a56fa98d4bac9a37688aa89f36de2b06eb` のビルドとデプロイが成功しています。
 
-ただし、初回実行（Run ID `48025230631`）はPagesサイトが未有効化だったため、`actions/configure-pages` が `Resource not accessible by integration` で失敗しました。**現時点でPagesの公開成功は確認できていません。**
+公開物に設計MD・旧履歴HTMLを混在させないため、ルートの `_config.yml` で `設計md/`、`開発履歴/`、READMEをJekyllの出力対象から除外します。アプリの正本 `index.html` と依存ファイル `mediabunny-1.65.2.gz.js` はmainのルートに維持します。
 
-初回公開には、GitHubリポジトリの Settings → Pages → Build and deployment → Source で **GitHub Actions** を選択する必要があります。その後、Actions → Deploy GitHub Pages → Run workflow で初回デプロイを実行してください。以後はmainへのpushごとに自動公開します。
+失敗を繰り返していた独自のPagesデプロイworkflowは、GitHub標準のブランチ公開と二重になるため削除します。mainへのpushによる標準Pagesビルドを唯一の公開経路にします。
 
 公開URL：[https://show928.github.io/TextVideoEditerV2.9/](https://show928.github.io/TextVideoEditerV2.9/)
 
@@ -63,26 +60,15 @@
 ├── README.md
 ├── index.html
 ├── mediabunny-1.65.2.gz.js
-├── .github/
-│   └── workflows/
-│       └── deploy-pages.yml
+├── _config.yml
 ├── 開発履歴/
 │   └── feature-v2.9.148-preview-transform/
-│       ├── index.html
-│       └── branch-info.txt
 └── 設計md/
     ├── 00_ドキュメント索引.md
     ├── 開発運用ルール.md
     ├── 現状整理・再開手順.md
     ├── Pages自動公開.md
-    ├── V2.9.147_正本初期登録記録.md
-    ├── V2.9.147_軽量化・配布構成.md
-    ├── V2.9.148_プレビュー変形操作仕様.md
-    ├── V2.9.148_受入テスト計画.md
-    ├── V2.9.148_実装・検証記録.md
-    └── 開発履歴/
-        └── feature-v2.9.148-preview-transform/
-            └── 以前のブランチ設計資料一式
+    └── V2.9.147 / V2.9.148 の仕様・検証資料
 ```
 
 ## 開発手順
@@ -93,6 +79,6 @@
 4. `main` の最新版を基点に変更し、コードと設計・試験MDを同じコミットで更新する。
 5. 静的検査、決定的ロジック試験、実ブラウザー試験、実メディア試験を区別して記録する。
 6. `main` へ直接コミットし、GitHubから再取得してコミットSHA・blob SHA・内容を照合する。
-7. PagesのActions実行結果と公開内容を確認する。
+7. Pagesの標準ビルド結果と公開内容を確認する。
 
 詳細は [開発・Git運用ルール](./設計md/開発運用ルール.md) と [ドキュメント索引](./設計md/00_ドキュメント索引.md) を参照してください。
