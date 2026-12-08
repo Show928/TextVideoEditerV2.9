@@ -92,3 +92,10 @@ Playwright/ChromiumでPages artifact由来HTMLをインメモリDOMへ読み込�
 ### 2回目のSecure Context実行（2026-12-09）
 
 Run ID `48100652963` では、IndexedDB保存・復元、別コンテキスト7/7、ページ再読込後のIndexedDB読み戻し、Timeline 65/65、Motion 25/25、合成メディア4/4を再確認した。WebMはOPFS書き込み、再読込、映像／音声デコード後の音声シーク検査で失敗した。書き込み・再デコードまでは成功しているが、A/Vシーク合格には未到達。次のCIでは音声3点の取得値を記録する。また、OPFSなしの大容量E2E自己テストと、IndexedDB別コンテキストprimitiveの失敗段階も記録して修正する。
+
+
+### 3回目のSecure Context実行（2026-12-09）
+
+Run ID `48101593135` で、エンジン自己試験840/840、ProjectData V2実IndexedDB往復、native storage、backup/restore、旧cross-tab 7/7、合成メディア4/4、Timeline 65/65、Phase 2 Motion 25/25、再読み込み後IndexedDB読み戻し、page error 0を確認した。
+
+失敗したWebMの音声先頭probeはOpusプリロールにより要求時刻が-0.007秒となり、サンプル取得できていない。probe開始を0秒に制限し、3点シークの範囲判定自体は変更しない。また、専用の同一オリジンlease試験でabout:blank iframeのoriginがnullと返ったため、親originを継承するsrcdoc文書へ変更する。

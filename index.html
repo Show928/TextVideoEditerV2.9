@@ -28891,7 +28891,7 @@ if(m.type==='clear'){datasets.clear();reply({ok:true});return;}
     if(!item.videoSeekCoverage.ok)throw new Error(`完成ファイルの映像シーク範囲を確認できません：${item.videoSeekCoverage.reason}`);
     item.videoSampleTimestamp=videoProbe[0].timestamp;
     if(includeAudio){
-     const audioSink=new lib.AudioSampleSink(audioTrack),audioProbeTimes=buildE2ESparseProbeTimestamps(item.audioStart,item.audioDuration,sampleRate),audioProbeRaw=await readE2ESamplesAtTimestamps(audioSink,audioProbeTimes,{signal}),audioProbe=audioProbeRaw.map((sample,index)=>sample?{...sample,targetTimestamp:audioProbeTimes[index]}:null);item.audioProbeDiagnostics=audioProbe.map((sample,index)=>({targetTimestamp:audioProbeTimes[index],timestamp:sample?.timestamp??null,duration:sample?.duration??null,numberOfFrames:sample?.numberOfFrames??null,sampleRate:sample?.sampleRate??null}));
+     const audioSink=new lib.AudioSampleSink(audioTrack),audioProbeTimes=buildE2ESparseProbeTimestamps(Math.max(0,Number(item.audioStart)||0),item.audioDuration,sampleRate),audioProbeRaw=await readE2ESamplesAtTimestamps(audioSink,audioProbeTimes,{signal}),audioProbe=audioProbeRaw.map((sample,index)=>sample?{...sample,targetTimestamp:audioProbeTimes[index]}:null);item.audioProbeDiagnostics=audioProbe.map((sample,index)=>({targetTimestamp:audioProbeTimes[index],timestamp:sample?.timestamp??null,duration:sample?.duration??null,numberOfFrames:sample?.numberOfFrames??null,sampleRate:sample?.sampleRate??null}));
      item.audioSeekCoverage=verifyE2EProbeCoverage(audioProbe,{trackStart:item.audioStart,trackDuration:item.audioDuration,expectedDuration:actualDuration,toleranceSeconds:.25,maxSampleGapSeconds:.25});
      if(!item.audioSeekCoverage.ok)throw new Error(`完成ファイルの音声シーク範囲を確認できません：${item.audioSeekCoverage.reason}`);
      item.audioSampleTimestamp=audioProbe[0].timestamp;
@@ -30884,7 +30884,7 @@ ${output}
    db=await openDB(window.indexedDB,dbName);opened=true;add(REQUIRED[0],db.objectStoreNames.contains('leases'),'unique temporary database with leases store');db.close();db=null;
    frame=document.createElement('iframe');frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;frame.style.cssText='position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
    const iframeReady=new Promise((resolve,reject)=>{let done=false;const timer=setTimeout(()=>{if(!done){done=true;reject(new Error('same-origin iframe timed out'))}},5000);frame.addEventListener('load',()=>{if(!done){done=true;clearTimeout(timer);resolve()}},{once:true})});
-   frame.src='about:blank';document.body.appendChild(frame);await iframeReady;
+   frame.srcdoc='<!doctype html><meta charset=utf-8><title>TVE cross-context probe</title>';document.body.appendChild(frame);await iframeReady;
    const frameOrigin=frame.contentWindow?.location?.origin||'null';const frameSameOrigin=frameOrigin===origin&&!!frame.contentWindow?.indexedDB;add(REQUIRED[1],frameSameOrigin,`iframe origin ${frameOrigin}; parent origin ${origin}`);if(!frameSameOrigin)throw new Error('second browsing context is not same-origin');
    const childFactory=frame.contentWindow.indexedDB;
    const [a,b]=await Promise.all([claim(window.indexedDB,dbName,projectId,tokenA),claim(childFactory,dbName,projectId,tokenB)]);
