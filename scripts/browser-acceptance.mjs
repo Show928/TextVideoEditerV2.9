@@ -1,0 +1,302 @@
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const root = process.cwd();
+const port = Number(process.env.TVE_PORT || 4173);
+const baseUrl = process.env.TVE_BASE_URL || "http://127.0.0.1:" + port + "/";
+const artifactDir = path.resolve(process.env.TVE_ARTIFACT_DIR || "artifacts");
+const failures = [];
+const checks = [];
+const pageErrors = [];
+const consoleErrors = [];
+const consoleWarnings = [];
+let server;
+let browser;
+let page;
+let phase1Report = null;
+let reloadProbe = null;
+let timelineTransformTests = null;
+let phase2MotionTests = null;
+let boot = null;
+
+function check(id, ok, detail) {
+  const entry = { id, ok: Boolean(ok), detail: String(detail || "") };
+  checks.push(entry);
+  if (!entry.ok) failures.push(id + ": " + entry.detail);
+  return entry;
+}
+
+function findSection(report, name) {
+  return (report?.sections || []).find((item) => item.name === name)?.result || null;
+}
+
+async function waitForServer(child) {
+  const deadline = Date.now() + 30000;
+  let lastError = "";
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error("HTTP server exited with code " + child.exitCode);
+    try {
+      const response = await fetch(baseUrl, { redirect: "manual" });
+      if (response.ok) return;
+      lastError = "HTTP " + response.status;
+    } catch (error) {
+      lastError = String(error?.message || error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("HTTP server did not become ready: " + lastError);
+}
+
+async function main() {
+  await fs.mkdir(artifactDir, { recursive: true });
+  server = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], {
+    cwd: root,
+    stdio: "ignore"
+  });
+  await waitForServer(server);
+
+  browser = await chromium.launch({
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"]
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1365, height: 900 },
+    deviceScaleFactor: 1
+  });
+  page = await context.newPage();
+  page.setDefaultTimeout(120000);
+  page.on("pageerror", (error) => pageErrors.push(String(error?.message || error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+    if (message.type() === "warning") consoleWarnings.push(message.text());
+  });
+  await page.route("**/favicon.ico", (route) => route.fulfill({ status: 204, body: "" }));
+
+  const response = await page.goto(baseUrl, { waitUntil: "load", timeout: 120000 });
+  check("http-origin-served", response?.ok() === true, "HTTP status " + (response?.status() ?? "no response"));
+
+  await page.waitForFunction(() => {
+    return document.readyState === "complete"
+      && typeof window.TextVideoEditerPhase1AcceptanceDiagnostics?.run === "function"
+      && typeof window.TextVideoEditerWorkflowPreflight?.run === "function"
+      && typeof window.TextVideoEditerNativeReloadPersistenceProbe?.arm === "function";
+  }, null, { timeout: 120000 });
+
+  boot = await page.evaluate(() => ({
+    title: document.title,
+    version: document.querySelector('meta[name="tve-application-version"]')?.content || null,
+    origin: location.origin,
+    protocol: location.protocol,
+    secureContext: Boolean(window.isSecureContext),
+    indexedDB: typeof window.indexedDB === "object",
+    videoEncoder: typeof window.VideoEncoder === "function",
+    audioEncoder: typeof window.AudioEncoder === "function",
+    phase1Diagnostics: typeof window.TextVideoEditerPhase1AcceptanceDiagnostics?.run === "function",
+    workflowPreflight: typeof window.TextVideoEditerWorkflowPreflight?.run === "function",
+    reloadProbe: typeof window.TextVideoEditerNativeReloadPersistenceProbe?.arm === "function",
+    buttonCount: document.querySelectorAll("button").length,
+    canvasCount: document.querySelectorAll("canvas").length
+  }));
+  check("application-version", boot.version === "2.9.148", "Detected version: " + boot.version);
+  check("secure-loopback-origin", boot.secureContext && /^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(boot.origin),
+    "origin=" + boot.origin + ", secureContext=" + boot.secureContext);
+  check("indexeddb-api", boot.indexedDB, "IndexedDB API present=" + boot.indexedDB);
+  check("phase1-diagnostics-api", boot.phase1Diagnostics, "Phase 1 diagnostic API available=" + boot.phase1Diagnostics);
+
+  phase1Report = await page.evaluate(async () => {
+    return await window.TextVideoEditerPhase1AcceptanceDiagnostics.run();
+  });
+
+  const workflow = findSection(phase1Report, "workflowPreflight");
+  const storage = findSection(phase1Report, "nativeStorage");
+  const restore = findSection(phase1Report, "nativeBackupRestore");
+  const crossTab = findSection(phase1Report, "nativeCrossTab");
+  const media = findSection(phase1Report, "syntheticMedia");
+  const exportE2E = findSection(phase1Report, "exportE2E");
+  const engineRow = (workflow?.results || []).find((item) => item.id === "engine-self-tests");
+  const engineResults = engineRow?.engines || [];
+  const enginePassed = engineResults.reduce((sum, item) => sum + (Number(item.passed) || 0), 0);
+  const engineTotal = engineResults.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+  const engineFailed = engineResults.flatMap((item) => (item.failed || []).map((failure) => item.name + ": " + failure));
+  const projectRoundtrip = (workflow?.results || []).find((item) => item.id === "project-data-v2-roundtrip");
+
+  check("engine-self-tests", engineTotal > 0 && enginePassed === engineTotal && engineFailed.length === 0,
+    enginePassed + "/" + engineTotal + " passed; failures=" + engineFailed.length);
+  check("preflight-no-hard-failures", Number(workflow?.counts?.fail || 0) === 0,
+    "OK=" + (workflow?.counts?.ok ?? 0) + ", WARN=" + (workflow?.counts?.warn ?? 0) + ", FAIL=" + (workflow?.counts?.fail ?? "unknown"));
+  check("projectdata-v2-indexeddb-roundtrip", projectRoundtrip?.status === "ok",
+    projectRoundtrip?.detail || "ProjectData V2 round-trip did not report status=ok");
+  check("native-indexeddb-storage", storage?.ok === true,
+    storage?.reason || "Native IndexedDB storage report did not return ok=true");
+  check("native-backup-restore", restore?.ok === true,
+    restore?.reason || "Native backup/restore report did not return ok=true");
+  check("phase1-no-hard-failures", Number(phase1Report?.summary?.hardFailures || 0) === 0,
+    "Hard failures=" + (phase1Report?.summary?.hardFailures ?? "unknown"));
+  check("synthetic-media-no-failures", Number(media?.counts?.fail || 0) === 0,
+    "OK=" + (media?.counts?.ok ?? 0) + ", skipped=" + (media?.counts?.skipped ?? 0) + ", fail=" + (media?.counts?.fail ?? "unknown"));
+  check("real-export-no-reported-failure", exportE2E?.status !== "failed",
+    exportE2E?.reason || exportE2E?.message || "Export E2E status=" + (exportE2E?.status || "not reported"));
+
+  const extraTests = await page.evaluate(async () => {
+    const run = async (name, api) => {
+      if (!api || typeof api.selfTest !== "function") return { name, available: false };
+      try {
+        const result = await api.selfTest();
+        return {
+          name,
+          available: true,
+          passed: Number(result?.passed) || 0,
+          total: Number(result?.total) || 0,
+          failed: Array.isArray(result?.checks)
+            ? result.checks.filter((item) => item?.ok !== true).map((item) => String(item.name || "test").slice(0, 100))
+            : []
+        };
+      } catch (error) {
+        return { name, available: true, passed: 0, total: 0, failed: [String(error?.message || error)] };
+      }
+    };
+    return {
+      timelineTransform: await run("timeline-transform", window.TextVideoEditerTimelineExtensionEngine),
+      phase2Motion: await run("phase2-motion", window.TextVideoEditerPhase2MotionDiagnostics)
+    };
+  });
+  timelineTransformTests = extraTests.timelineTransform;
+  phase2MotionTests = extraTests.phase2Motion;
+  check("timeline-transform-self-test",
+    timelineTransformTests.available && timelineTransformTests.total > 0
+      && timelineTransformTests.passed === timelineTransformTests.total
+      && timelineTransformTests.failed.length === 0,
+    timelineTransformTests.passed + "/" + timelineTransformTests.total + " passed");
+  check("phase2-motion-self-test",
+    phase2MotionTests.available && phase2MotionTests.total > 0
+      && phase2MotionTests.passed === phase2MotionTests.total
+      && phase2MotionTests.failed.length === 0,
+    phase2MotionTests.passed + "/" + phase2MotionTests.total + " passed");
+
+  const armed = await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.arm());
+  check("reload-probe-armed", armed?.status === "armed", armed?.reason || "status=" + (armed?.status || "unknown"));
+  await page.reload({ waitUntil: "load", timeout: 120000 });
+  await page.waitForFunction(() => typeof window.TextVideoEditerNativeReloadPersistenceProbe?.verify === "function", null, { timeout: 120000 });
+  reloadProbe = await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.verify());
+  if (reloadProbe?.status !== "passed") {
+    await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.cleanup().catch(() => null));
+  }
+  check("indexeddb-survives-page-reload",
+    reloadProbe?.status === "passed" && reloadProbe?.verified === true
+      && reloadProbe?.pageInstanceChanged === true && reloadProbe?.cleanupConfirmed === true,
+    "status=" + (reloadProbe?.status || "unknown")
+      + ", pageInstanceChanged=" + reloadProbe?.pageInstanceChanged
+      + ", cleanupConfirmed=" + reloadProbe?.cleanupConfirmed);
+
+  await page.waitForTimeout(500);
+  check("no-page-exceptions", pageErrors.length === 0, pageErrors.slice(0, 5).join(" | ") || "0 page errors");
+  check("no-console-errors", consoleErrors.length === 0, consoleErrors.slice(0, 5).join(" | ") || "0 console errors");
+
+  const report = {
+    schema: "TextVideoEditer.BrowserAcceptanceReport",
+    schemaVersion: 1,
+    testedAt: new Date().toISOString(),
+    commit: process.env.GITHUB_SHA || null,
+    runId: process.env.GITHUB_RUN_ID || null,
+    application: boot,
+    phase1: {
+      status: phase1Report?.status || "unknown",
+      phase1ReleaseReady: phase1Report?.phase1ReleaseReady === true,
+      releaseGates: phase1Report?.releaseGates || null,
+      hardFailures: Number(phase1Report?.summary?.hardFailures) || 0,
+      environmentLimitedItems: Number(phase1Report?.summary?.environmentLimitedItems) || 0,
+      engineTests: { passed: enginePassed, total: engineTotal, failed: engineFailed },
+      workflowPreflight: workflow ? {
+        counts: workflow.counts || null,
+        projectDataV2Roundtrip: projectRoundtrip ? {
+          status: projectRoundtrip.status,
+          detail: projectRoundtrip.detail
+        } : null
+      } : null,
+      nativeStorage: storage ? { ok: storage.ok === true, skipped: storage.skipped === true } : null,
+      nativeBackupRestore: restore ? { ok: restore.ok === true, skipped: restore.skipped === true } : null,
+      nativeCrossTab: crossTab ? {
+        status: crossTab.status || null,
+        passed: Number(crossTab.passed) || 0,
+        total: Number(crossTab.total) || 0,
+        reason: crossTab.reason || null
+      } : null,
+      syntheticMedia: media ? { counts: media.counts || null } : null,
+      exportE2E: exportE2E ? {
+        status: exportE2E.status || null,
+        reason: exportE2E.reason || null,
+        message: exportE2E.message || null,
+        formats: (exportE2E.results || exportE2E.formats || []).map((item) => ({
+          format: item.format || item.name || null,
+          status: item.status || null,
+          reason: item.reason || null
+        }))
+      } : null
+    },
+    timelineTransformTests,
+    phase2MotionTests,
+    reloadProbe: reloadProbe ? {
+      status: reloadProbe.status,
+      verified: reloadProbe.verified === true,
+      pageInstanceChanged: reloadProbe.pageInstanceChanged === true,
+      cleanupConfirmed: reloadProbe.cleanupConfirmed === true,
+      elapsedMs: reloadProbe.elapsedMs || null,
+      evidenceLevel: reloadProbe.evidenceLevel || null
+    } : null,
+    runtime: { pageErrors, consoleErrors, consoleWarnings },
+    checks,
+    failures,
+    overall: failures.length === 0 ? "passed" : "failed",
+    manualAcceptanceStillRequired: [
+      "実UIでのポインター操作と8方向ハンドルのドラッグ",
+      "Shift/Altを押しながらの実操作とキャンセル操作",
+      "実アプリ画面でのUndo/Redoボタン操作",
+      "物理的な別タブ・ブラウザー完全再起動",
+      "MP4/WebMファイルの外部プレーヤー再生確認",
+      "Firefox/Safari相当ブラウザーでの確認"
+    ]
+  };
+  await fs.writeFile(path.join(artifactDir, "browser-acceptance.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
+  if (failures.length > 0 && page) {
+    await page.screenshot({ path: path.join(artifactDir, "browser-acceptance-failure.png"), fullPage: false }).catch(() => {});
+  }
+  console.log(JSON.stringify({
+    overall: report.overall,
+    checks: checks.map((item) => ({ id: item.id, ok: item.ok, detail: item.detail })),
+    phase1Status: report.phase1.status,
+    phase1ReleaseReady: report.phase1.phase1ReleaseReady,
+    reloadProbe: report.reloadProbe,
+    pageErrors: pageErrors.length,
+    consoleErrors: consoleErrors.length
+  }, null, 2));
+  if (failures.length > 0) process.exitCode = 1;
+}
+
+try {
+  await main();
+} catch (error) {
+  failures.push("runner-exception: " + String(error?.stack || error));
+  await fs.mkdir(artifactDir, { recursive: true }).catch(() => {});
+  const partial = {
+    schema: "TextVideoEditer.BrowserAcceptanceReport",
+    testedAt: new Date().toISOString(),
+    commit: process.env.GITHUB_SHA || null,
+    application: boot,
+    phase1: phase1Report ? { status: phase1Report.status, summary: phase1Report.summary } : null,
+    timelineTransformTests,
+    phase2MotionTests,
+    reloadProbe,
+    runtime: { pageErrors, consoleErrors, consoleWarnings },
+    checks,
+    failures,
+    overall: "failed"
+  };
+  await fs.writeFile(path.join(artifactDir, "browser-acceptance.json"), JSON.stringify(partial, null, 2) + "\n", "utf8").catch(() => {});
+  console.error(error?.stack || error);
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  if (server && server.exitCode === null) server.kill("SIGTERM");
+}

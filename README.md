@@ -71,3 +71,12 @@ Playwright/ChromiumでPages artifact由来HTMLをインメモリDOMへ読み込�
 7. Pagesの標準ビルド結果と公開内容を確認する。
 
 詳細は [開発・Git運用ルール](./設計md/開発運用ルール.md) と [ドキュメント索引](./設計md/00_ドキュメント索引.md) を参照してください。
+
+
+## 実ブラウザー受入CI
+
+- `.github/workflows/browser-acceptance.yml` は `main` へのpushと手動実行で起動します。作業ブランチは作成しません。
+- GitHub Actions上のChromiumから `http://127.0.0.1` でアプリを開き、Secure Context上で既存のPhase 1診断、IndexedDB保存・復元、Undo履歴の自己試験、合成メディア、利用可能なMP4/WebM実エンコード検査を実行します。
+- 別ページインスタンスへの再読み込みを挟んだIndexedDB読み戻しも確認します。
+- 結果JSONと失敗時スクリーンショットは `browser-acceptance-evidence` artifactに14日間保存します。
+- 物理ポインター操作、実画面のUndo/Redoボタン、ブラウザー完全再起動、外部プレーヤー再生、Firefox/Safari相当の確認は手動受入項目として残します。CIの合格だけで全受入完了とはしません。
