@@ -113,6 +113,7 @@ async function main() {
   const storage = findSection(phase1Report, "nativeStorage");
   const restore = findSection(phase1Report, "nativeBackupRestore");
   const crossTab = findSection(phase1Report, "nativeCrossTab");
+  const crossContextPrimitive = findSection(phase1Report, "nativeCrossContextPrimitive");
   const media = findSection(phase1Report, "syntheticMedia");
   const exportE2E = findSection(phase1Report, "exportE2E");
   const engineRow = (workflow?.results || []).find((item) => item.id === "engine-self-tests");
@@ -132,6 +133,8 @@ async function main() {
     storage?.ok === true ? "ok=true; checks=" + (storage?.checks || []).map((item) => item.name + ":" + Boolean(item.ok)).join(", ") : (storage?.reason || "Native IndexedDB storage report did not return ok=true"));
   check("native-backup-restore", restore?.ok === true,
     restore?.ok === true ? "ok=true; checks=" + (restore?.checks || []).map((item) => item.name + ":" + Boolean(item.ok)).join(", ") : (restore?.reason || "Native backup/restore report did not return ok=true"));
+  check("native-cross-context-lease-primitive", crossContextPrimitive?.status === "passed",
+    crossContextPrimitive ? (Number(crossContextPrimitive.passed) || 0) + "/" + (Number(crossContextPrimitive.total) || 0) + " passed; " + (crossContextPrimitive.checks || []).filter((item) => item.ok !== true).map((item) => item.name + ": " + item.detail).join(" | ") : "Cross-context primitive report unavailable");
   check("phase1-no-hard-failures", Number(phase1Report?.summary?.hardFailures || 0) === 0,
     "Hard failures=" + (phase1Report?.summary?.hardFailures ?? "unknown"));
   check("synthetic-media-no-failures", Number(media?.counts?.fail || 0) === 0,
@@ -223,6 +226,13 @@ async function main() {
         total: Number(crossTab.total) || 0,
         reason: crossTab.reason || null
       } : null,
+      nativeCrossContextPrimitive: crossContextPrimitive ? {
+        status: crossContextPrimitive.status || null,
+        passed: Number(crossContextPrimitive.passed) || 0,
+        total: Number(crossContextPrimitive.total) || 0,
+        reason: crossContextPrimitive.reason || null,
+        checks: (crossContextPrimitive.checks || []).map((check) => ({ name: check.name, ok: check.ok, detail: check.detail || null }))
+      } : null,
       syntheticMedia: media ? { counts: media.counts || null } : null,
       exportE2E: exportE2E ? {
         status: exportE2E.status || null,
@@ -264,6 +274,13 @@ async function main() {
             reason: item.audioSeekCoverage.reason || null,
             probeCount: item.audioSeekCoverage.probeCount ?? null
           } : null,
+          audioProbeDiagnostics: (item.audioProbeDiagnostics || []).map((probe) => ({
+            targetTimestamp: probe.targetTimestamp ?? null,
+            timestamp: probe.timestamp ?? null,
+            duration: probe.duration ?? null,
+            numberOfFrames: probe.numberOfFrames ?? null,
+            sampleRate: probe.sampleRate ?? null
+          })),
           opfsFallbackReason: item.opfsFallbackReason || null,
           outputFileCleared: item.outputFileCleared ?? null,
           outputFileMayRemain: item.outputFileMayRemain ?? null
@@ -279,7 +296,10 @@ async function main() {
         phase1Sections: (phase1Report?.sections || []).filter((item) => item.result?.status === "failed" || item.result?.ok === false).map((item) => ({
           name: item.name, status: item.result?.status || null, code: item.result?.code || null,
           reason: item.result?.reason || null, message: item.result?.message || null,
-          counts: item.result?.counts || null
+          counts: item.result?.counts || null,
+          passed: item.result?.passed ?? null,
+          total: item.result?.total ?? null,
+          checks: (item.result?.checks || []).map((check) => ({ name: check.name, ok: check.ok, detail: check.detail || null }))
         }))
       }
     },

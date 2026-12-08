@@ -87,3 +87,8 @@ Playwright/ChromiumでPages artifact由来HTMLをインメモリDOMへ読み込�
 2026-12-09の初回Chromium実行（Actions Run ID `48099523706`）で、ProjectData V2の実IndexedDB往復、native保存・復元、同一originの別コンテキスト7/7、合成メディア4/4、Timeline変形65/65、Phase 2 Motion 25/25、ページ再読込後のIndexedDB読み戻しが成功した。ページ例外とconsole errorは0件。
 
 同じ実行でVideoExportEngineの環境依存セルフテスト1件とWebM実エンコードE2Eが失敗し、総合ゲートは未合格。現在、セルフテストがOPFSなしの環境を正しく模擬するよう修正し、WebM失敗の段階とエラー詳細を受入JSONに保存する。
+
+
+### 2回目のSecure Context実行（2026-12-09）
+
+Run ID `48100652963` では、IndexedDB保存・復元、別コンテキスト7/7、ページ再読込後のIndexedDB読み戻し、Timeline 65/65、Motion 25/25、合成メディア4/4を再確認した。WebMはOPFS書き込み、再読込、映像／音声デコード後の音声シーク検査で失敗した。書き込み・再デコードまでは成功しているが、A/Vシーク合格には未到達。次のCIでは音声3点の取得値を記録する。また、OPFSなしの大容量E2E自己テストと、IndexedDB別コンテキストprimitiveの失敗段階も記録して修正する。
