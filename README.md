@@ -19,7 +19,7 @@
 - 設計資料：`設計md/` に集約済み
 - 正本：ルートの `index.html`
 - アプリ版数：V2.9.148（作業ブランチ候補。main統合前）
-- main開始時のindex.html：3,635,674 bytes、Git blob：`e815d2f18e580aa272ba7796488e3c6bffc8e961`。V2.9.148候補のサイズ・blob SHAはブランチ登録後に記録する。
+- main開始時のindex.html：3,635,674 bytes、Git blob：`e815d2f18e580aa272ba7796488e3c6bffc8e961`。V2.9.148作業ブランチ候補：3,642,724 bytes、Git blob SHA：`eb7f7aa2092632745174c8b0079ca6237d6acc50`。
 - 依存ファイル：mediabunny-1.65.2.gz.js（394,527 bytes）、SHA-256：`6bdc2df7a6f5a8d4ae44de44b54b10856d9f43236650c2b19c77c28dcedce5ac`
 - 必須2ファイル合計：4,030,201 bytes（旧構成比23.77%削減）
 - 初期登録コミット：`0d01a6ee2a077c403a18ad0f4ac4c1137e82ecfb`
