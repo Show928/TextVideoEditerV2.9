@@ -16,26 +16,36 @@
 `.github/workflows/deploy-pages.yml` が以下を行う。
 
 1. mainをチェックアウトする。
-2. GitHub Pagesを有効化・構成する。
+2. GitHub Pagesを構成する。
 3. 最新mainのindex.htmlとMediabunny companionだけをサイト成果物へコピーする。
 4. Pages artifactをアップロードする。
 5. GitHub Pagesへデプロイする。
 
 トリガーはmainへのpushとworkflow_dispatch。並行実行は同じPagesグループにまとめ、古いデプロイが新しい公開を上書きしないようにする。
 
+## 初回設定が必要
+
+今回の実行前にGitHub APIで確認したリポジトリ情報は `has_pages=false` で、Pagesは未有効化だった。
+
+mainへのコミットで起動した初回ワークフロー（Run ID：`48025230631`）は、checkoutに成功した後、`actions/configure-pages@v5` のサイト作成段階で以下のエラーになった。
+
+`Resource not accessible by integration`
+
+そのため、artifactのアップロードとdeployは実行されていない。Pages公開はまだ成功していない。
+
+### 一度だけ必要な操作
+
+GitHubでリポジトリの Settings → Pages → Build and deployment → Source を開き、**GitHub Actions** を選択する。
+
+その後、Actions → Deploy GitHub Pages → Run workflow で初回実行する。成功後はmainにpushするたびに自動デプロイされる。
+
 ## 公開URL
 
 [https://show928.github.io/TextVideoEditerV2.9/](https://show928.github.io/TextVideoEditerV2.9/)
 
-## 初回公開の確認
-
-今回の設定変更前にGitHub APIで確認したリポジトリ情報は `has_pages=false` で、Pagesは未有効化だった。ワークフローでは `actions/configure-pages@v5` の `enablement: true` を指定し、初回実行時にPagesの有効化を試みる。
-
-初回ワークフローが成功するまでは、Pagesが公開済みとは扱わない。Actionsの実行結果と公開URLの応答を確認する。
-
 ## 公開後の確認
 
-- ActionsのDeploy to GitHub Pagesジョブがsuccessである。
+- Deploy to GitHub Pagesジョブがsuccessである。
 - workflowのdeployment URLを確認する。
 - 公開URLからindex.htmlとMediabunny companionを取得できる。
 - 公開内容がmainルートの正本と一致する。

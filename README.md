@@ -1,10 +1,10 @@
 # TextVideoEditer V2.9
 
-このリポジトリをV2.9系の唯一の実装元とします。コードの更新先は常に `main` です。
+このリポジトリをV2.9系の唯一の実装元とします。通常開発で使用するブランチは `main` のみです。
 
 ## 固定ルール
 
-- 作業ブランチは `main` のみとし、機能ブランチを作成しません。
+- 機能ブランチを新規作成せず、Pull Requestを通常の開発経路にしません。
 - コードの正本はルートの `index.html` だけです。
 - 作業開始時にGitHubの最新 `main` HEADと `index.html` のblob SHAを取得します。
 - 古いHTMLや過去の会話の添付で最新ファイルを上書きしません。
@@ -12,11 +12,11 @@
 - README以外のMarkdownはすべて `設計md/` に配置します。
 - DB_VERSION、保存形式、既存プロジェクト互換性は、移行設計と試験なしに変更しません。
 - 実施していない試験は合格にしません。
-- GitHub Pagesは `main` への更新を契機に自動公開します。
+- GitHub Pagesはmainへの更新を契機に自動公開します。
 
 ## 現在の正本（2026-12-08）
 
-- ブランチ：`main` のみを運用対象とする
+- 運用ブランチ：`main`
 - アプリ版数：V2.9.148
 - 正本：ルートの `index.html`
 - index.html：3,642,724 bytes
@@ -27,7 +27,9 @@
 - 配布に必要な2ファイル合計：4,037,251 bytes
 - Mediabunnyの版数、MPL-2.0表示、gzip遅延読み込み方式は維持
 
-V2.9.148は、以前の作業ブランチ `feature/v2.9.148-preview-transform` の変更をmainの正本へ取り込みました。元ブランチの差分ファイルは履歴保管フォルダーにも保存しています。現在の作業ではブランチやPull Requestを使いません。
+V2.9.148は旧作業ブランチ `feature/v2.9.148-preview-transform` の変更をmainの正本へ取り込みました。元ブランチの差分ファイルは履歴保管フォルダーにも保存しています。Pull Request #1はmainへの直接取り込みに伴いクローズ済みです。
+
+**ブランチ整理の残作業：** GitHub上では `main` と旧ブランチ `feature/v2.9.148-preview-transform` の2本が確認されています。旧ブランチの内容は保管済みですが、ブランチref自体の削除はまだ完了していません。利用可能なGitHub連携操作にブランチ削除機能がないため、GitHubのBranches画面で旧ブランチを削除する必要があります。
 
 ## V2.9.148の実装内容
 
@@ -43,11 +45,13 @@ V2.9.148は、以前の作業ブランチ `feature/v2.9.148-preview-transform` �
 
 ## GitHub Pages
 
-`.github/workflows/deploy-pages.yml` により、`main` へのpushごとにルートの `index.html` と `mediabunny-1.65.2.gz.js` をGitHub Pagesへ公開します。公開対象はアプリ本体の2ファイルに限定し、設計資料と履歴保管ファイルはサイトに含めません。
+`.github/workflows/deploy-pages.yml` により、mainへのpushごとにルートの `index.html` と `mediabunny-1.65.2.gz.js` をGitHub Pagesへ公開する設定です。
+
+ただし、今回の初回実行（Run ID `48025230631`）はPagesサイトが未有効化だったため、`actions/configure-pages` が `Resource not accessible by integration` で失敗しました。**現時点でPagesの公開成功は確認できていません。**
+
+初回公開には、GitHubリポジトリの Settings → Pages → Build and deployment → Source で **GitHub Actions** を選択する必要があります。その後、Actions → Deploy GitHub Pages → Run workflow で初回デプロイを実行してください。以後はmainへのpushごとに自動公開します。
 
 公開URL：[https://show928.github.io/TextVideoEditerV2.9/](https://show928.github.io/TextVideoEditerV2.9/)
-
-Pagesの初回有効化と初回デプロイは、今回追加したワークフローの実行結果で最終確認します。確認前に公開完了とは扱いません。
 
 ## リポジトリ構成
 
