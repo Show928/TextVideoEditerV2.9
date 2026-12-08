@@ -80,3 +80,10 @@ Playwright/ChromiumでPages artifact由来HTMLをインメモリDOMへ読み込�
 - 別ページインスタンスへの再読み込みを挟んだIndexedDB読み戻しも確認します。
 - 結果JSONと失敗時スクリーンショットは `browser-acceptance-evidence` artifactに14日間保存します。
 - 物理ポインター操作、実画面のUndo/Redoボタン、ブラウザー完全再起動、外部プレーヤー再生、Firefox/Safari相当の確認は手動受入項目として残します。CIの合格だけで全受入完了とはしません。
+
+
+### 最初のSecure Context実行で確認できた範囲
+
+2026-12-09の初回Chromium実行（Actions Run ID `48099523706`）で、ProjectData V2の実IndexedDB往復、native保存・復元、同一originの別コンテキスト7/7、合成メディア4/4、Timeline変形65/65、Phase 2 Motion 25/25、ページ再読込後のIndexedDB読み戻しが成功した。ページ例外とconsole errorは0件。
+
+同じ実行でVideoExportEngineの環境依存セルフテスト1件とWebM実エンコードE2Eが失敗し、総合ゲートは未合格。現在、セルフテストがOPFSなしの環境を正しく模擬するよう修正し、WebM失敗の段階とエラー詳細を受入JSONに保存する。

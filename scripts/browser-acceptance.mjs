@@ -129,9 +129,9 @@ async function main() {
   check("projectdata-v2-indexeddb-roundtrip", projectRoundtrip?.status === "ok",
     projectRoundtrip?.detail || "ProjectData V2 round-trip did not report status=ok");
   check("native-indexeddb-storage", storage?.ok === true,
-    storage?.reason || "Native IndexedDB storage report did not return ok=true");
+    storage?.ok === true ? "ok=true; checks=" + (storage?.checks || []).map((item) => item.name + ":" + Boolean(item.ok)).join(", ") : (storage?.reason || "Native IndexedDB storage report did not return ok=true"));
   check("native-backup-restore", restore?.ok === true,
-    restore?.reason || "Native backup/restore report did not return ok=true");
+    restore?.ok === true ? "ok=true; checks=" + (restore?.checks || []).map((item) => item.name + ":" + Boolean(item.ok)).join(", ") : (restore?.reason || "Native backup/restore report did not return ok=true"));
   check("phase1-no-hard-failures", Number(phase1Report?.summary?.hardFailures || 0) === 0,
     "Hard failures=" + (phase1Report?.summary?.hardFailures ?? "unknown"));
   check("synthetic-media-no-failures", Number(media?.counts?.fail || 0) === 0,
@@ -226,14 +226,62 @@ async function main() {
       syntheticMedia: media ? { counts: media.counts || null } : null,
       exportE2E: exportE2E ? {
         status: exportE2E.status || null,
+        code: exportE2E.code || null,
         reason: exportE2E.reason || null,
         message: exportE2E.message || null,
+        readiness: exportE2E.readiness ? {
+          ready: exportE2E.readiness.ready,
+          coreReady: exportE2E.readiness.coreReady,
+          audioReady: exportE2E.readiness.audioReady,
+          missing: exportE2E.readiness.missing || [],
+          warnings: exportE2E.readiness.warnings || [],
+          secureContext: exportE2E.readiness.secureContext,
+          opfs: exportE2E.readiness.opfs,
+          fileSystemAccess: exportE2E.readiness.fileSystemAccess
+        } : null,
         formats: (exportE2E.results || exportE2E.formats || []).map((item) => ({
           format: item.format || item.name || null,
           status: item.status || null,
-          reason: item.reason || null
+          code: item.code || null,
+          message: item.message || null,
+          codec: item.codec || null,
+          outputTarget: item.outputTarget || null,
+          bytesWritten: item.bytesWritten ?? null,
+          fileBytes: item.fileBytes ?? null,
+          videoDecode: item.videoDecode ?? null,
+          audioDecode: item.audioDecode ?? null,
+          videoDuration: item.videoDuration ?? null,
+          audioDuration: item.audioDuration ?? null,
+          syncDeltaSeconds: item.syncDeltaSeconds ?? null,
+          syncStartDeltaSeconds: item.syncStartDeltaSeconds ?? null,
+          videoSeekCoverage: item.videoSeekCoverage ? {
+            ok: item.videoSeekCoverage.ok,
+            reason: item.videoSeekCoverage.reason || null,
+            probeCount: item.videoSeekCoverage.probeCount ?? null
+          } : null,
+          audioSeekCoverage: item.audioSeekCoverage ? {
+            ok: item.audioSeekCoverage.ok,
+            reason: item.audioSeekCoverage.reason || null,
+            probeCount: item.audioSeekCoverage.probeCount ?? null
+          } : null,
+          opfsFallbackReason: item.opfsFallbackReason || null,
+          outputFileCleared: item.outputFileCleared ?? null,
+          outputFileMayRemain: item.outputFileMayRemain ?? null
         }))
-      } : null
+      } : null,
+      diagnosticFailures: {
+        engine: engineResults.filter((item) => (item.failed || []).length > 0).map((item) => ({
+          name: item.name, passed: item.passed, total: item.total, failed: item.failed
+        })),
+        workflow: (workflow?.results || []).filter((item) => item.status === "fail" || item.status === "warn").map((item) => ({
+          id: item.id, label: item.label, status: item.status, detail: item.detail
+        })),
+        phase1Sections: (phase1Report?.sections || []).filter((item) => item.result?.status === "failed" || item.result?.ok === false).map((item) => ({
+          name: item.name, status: item.result?.status || null, code: item.result?.code || null,
+          reason: item.result?.reason || null, message: item.result?.message || null,
+          counts: item.result?.counts || null
+        }))
+      }
     },
     timelineTransformTests,
     phase2MotionTests,
