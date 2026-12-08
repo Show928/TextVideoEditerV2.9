@@ -16,7 +16,7 @@
 
 ## 現在の正本（2026-12-08）
 
-- 運用ブランチ：`main`
+- 運用ブランチ：`main` のみ
 - アプリ版数：V2.9.148
 - 正本：ルートの `index.html`
 - index.html：3,642,724 bytes
@@ -27,9 +27,12 @@
 - 配布に必要な2ファイル合計：4,037,251 bytes
 - Mediabunnyの版数、MPL-2.0表示、gzip遅延読み込み方式は維持
 
-V2.9.148は旧作業ブランチ `feature/v2.9.148-preview-transform` の変更をmainの正本へ取り込みました。元ブランチの差分ファイルは履歴保管フォルダーにも保存しています。Pull Request #1はmainへの直接取り込みに伴いクローズ済みです。
+## ブランチ一本化の実施結果
 
-**ブランチ整理の残作業：** GitHub上では `main` と旧ブランチ `feature/v2.9.148-preview-transform` の2本が確認されています。旧ブランチの内容は保管済みですが、ブランチref自体の削除はまだ完了していません。利用可能なGitHub連携操作にブランチ削除機能がないため、GitHubのBranches画面で旧ブランチを削除する必要があります。
+- 旧ブランチ `feature/v2.9.148-preview-transform` の固有差分は、削除前に `開発履歴/` と `設計md/開発履歴/` へ保管。
+- GitHub Actions Run ID `48025800820` で旧ブランチの削除に成功。
+- GitHubのブランチ一覧を再取得し、`main` のみであることを確認。
+- Pull Request #1はmainへの直接取り込み後にクローズ（マージはしていない）。
 
 ## V2.9.148の実装内容
 
@@ -47,7 +50,7 @@ V2.9.148は旧作業ブランチ `feature/v2.9.148-preview-transform` の変更�
 
 `.github/workflows/deploy-pages.yml` により、mainへのpushごとにルートの `index.html` と `mediabunny-1.65.2.gz.js` をGitHub Pagesへ公開する設定です。
 
-ただし、今回の初回実行（Run ID `48025230631`）はPagesサイトが未有効化だったため、`actions/configure-pages` が `Resource not accessible by integration` で失敗しました。**現時点でPagesの公開成功は確認できていません。**
+ただし、初回実行（Run ID `48025230631`）はPagesサイトが未有効化だったため、`actions/configure-pages` が `Resource not accessible by integration` で失敗しました。**現時点でPagesの公開成功は確認できていません。**
 
 初回公開には、GitHubリポジトリの Settings → Pages → Build and deployment → Source で **GitHub Actions** を選択する必要があります。その後、Actions → Deploy GitHub Pages → Run workflow で初回デプロイを実行してください。以後はmainへのpushごとに自動公開します。
 
