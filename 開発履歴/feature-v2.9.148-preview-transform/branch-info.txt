@@ -1,0 +1,14 @@
+V2.9.148 旧作業ブランチ保管情報
+
+対象ブランチ: feature/v2.9.148-preview-transform
+元ブランチHEAD: 3d6bceefc02cf793e260f36840df49f8048fb121
+mainの開始時HEAD: de3039afc5fa51b1859f773bbe840b0198213630
+元index.html blob: eb7f7aa2092632745174c8b0079ca6237d6acc50
+
+保管対象:
+- このフォルダーの index.html は旧作業ブランチ時点のコードスナップショット。
+- READMEと設計Markdownのスナップショットは、設計md/開発履歴/feature-v2.9.148-preview-transform/ に保管。
+- 旧ブランチとmainの差分は6ファイル。その他のファイルは実装開始時のmainと同一だったため重複保管していない。
+- 現行の正本はルートの index.html。ここにあるHTMLは読み込み・編集の基準にしない。
+
+この保管は履歴保存であり、旧ブランチ削除の代替ではない。旧ブランチのref削除はGitHubのブランチ一覧で別途確認する。
