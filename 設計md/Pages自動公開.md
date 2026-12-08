@@ -9,30 +9,45 @@
 - mainへのpushを契機に、GitHub標準の `pages build and deployment` が実行される。
 - 公開URL：[https://show928.github.io/TextVideoEditerV2.9/](https://show928.github.io/TextVideoEditerV2.9/)
 - ブランチを増やさず、mainだけで運用する。
-- 独自のdeploy-pages workflowは標準ブランチ公開と二重になり、`configure-pages` が権限エラーになったため削除する。
+- 独自のdeploy-pages workflowは標準ブランチ公開と二重になり、`configure-pages` が権限エラーになったため削除した。
 
-## 現在の公開設定・実行結果
+## 成功確認
 
-- リポジトリAPI：`has_pages=true` を確認。
-- 標準Pages workflow：Run ID `48026544750`。
-- 対象main HEAD：`87a6f6a56fa98d4bac9a37688aa89f36de2b06eb`。
-- build job：success。
-- deploy job：success。
-- deployment logが返したURL：`https://show928.github.io/TextVideoEditerV2.9/`。
+修正後の標準Pages workflow：
+
+- Run ID：`48031083589`
+- 対象main HEAD：`b5bd078d4c6934dd90e506b87a3f47249a670210`
+- build job：success
+- deploy job：success
+- リポジトリAPI：`has_pages=true`
+- deployment log：`https://show928.github.io/TextVideoEditerV2.9/`
+
+[GitHub Actions実行結果](https://github.com/Show928/TextVideoEditerV2.9/actions/runs/48031083589)
 
 ## 公開内容の整理
 
 初回の成功artifactを検査したところ、ルートの `index.html` とMediabunny companionだけでなく、README・設計Markdown・旧ブランチ保管HTMLもJekyllの公開artifactに含まれていた。
 
-これを避けるため、ルートの `_config.yml` に次の除外を設定する。
+このため、ルートの `_config.yml` に以下の除外設定を追加した。
 
 - `設計md/`
 - `開発履歴/`
 - `README.md`
 - `.github/`
 
-これによりコードの正本と履歴・設計資料を分離し、Pagesにはアプリ本体を中心に公開する。設定後のartifactを再取得して、不要な資料が含まれないことを確認する。
+設定後のPages artifact（Artifact ID `16153994246`、Run ID `48031083589`）をダウンロードして内容を確認した。
 
-## 初回以降の動作
+| 公開artifact内ファイル | bytes | 状態 |
+|---|---:|---|
+| `index.html` | 3,642,724 | 含まれる |
+| `mediabunny-1.65.2.gz.js` | 394,527 | 含まれる |
+| `assets/css/style.css` | 76,559 | JekyllテーマCSS |
+| `設計md/` | — | 除外済み |
+| `開発履歴/` | — | 除外済み |
+| README / Markdown | — | 除外済み |
 
-mainへのpushのたびに標準Pages workflowがビルドとデプロイを実施する。Actionsの成功だけでなく、artifactのファイル一覧と最新mainの内容を照合する。失敗時は公開完了と扱わず、ログと結果を記録する。
+これにより、設計資料・旧ブランチ履歴をPagesの配布artifactに含めず、mainのアプリ正本と依存ファイルを公開する構成を確認した。
+
+## 今後の更新
+
+mainへのpushのたびに標準Pages workflowがビルドとデプロイを実施する。Actionsの成功だけでなく、必要に応じてartifactのファイル一覧とmainの正本を照合する。失敗時は公開完了と扱わず、ログと結果を記録する。

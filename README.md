@@ -39,37 +39,26 @@
 - ±180度境界をまたぐ回転角の連続累積
 - Escape、pointercancel、lostpointercapture、blur、visibilitychangeによる編集キャンセル
 
-静的構文検査25/25と決定的ロジック試験の合格記録があります。実ブラウザー、IndexedDB、実メディア書き出し、音声・映像同期の受入試験は未実施です。
+静的構文検査25/25と決定的ロジック試験の合格記録があります。実ブラウザー、IndexedDB、実メディア書き出し、音声・映像同期の受入試験は未完了です。
 
 詳細：[V2.9.148 実装・検証記録](./設計md/V2.9.148_実装・検証記録.md)
 
 ## GitHub Pages
 
-GitHub Pagesは `main` ブランチのルートを公開元として設定されており、mainへのpush時にGitHub標準の `pages build and deployment` が実行されます。最新の成功実行はRun ID `48026544750` で、main HEAD `87a6f6a56fa98d4bac9a37688aa89f36de2b06eb` のビルドとデプロイが成功しています。
+GitHub Pagesは `main` ブランチのルートを公開元として設定され、mainへのpush時にGitHub標準の `pages build and deployment` が実行されます。
 
-公開物に設計MD・旧履歴HTMLを混在させないため、ルートの `_config.yml` で `設計md/`、`開発履歴/`、READMEをJekyllの出力対象から除外します。アプリの正本 `index.html` と依存ファイル `mediabunny-1.65.2.gz.js` はmainのルートに維持します。
+- Pages有効化：確認済み（`has_pages=true`）
+- 公開URL：[https://show928.github.io/TextVideoEditerV2.9/](https://show928.github.io/TextVideoEditerV2.9/)
+- `_config.yml` で `設計md/`、`開発履歴/`、README、.githubを出力対象から除外
+- 修正後artifact確認：アプリ本体2ファイルとJekyllテーマCSSのみ
+- 修正後artifact：設計Markdown、旧履歴HTML、READMEなし
+- 修正後の標準Pagesビルド・デプロイ：Run ID `48031083589`、HEAD `b5bd078d4c6934dd90e506b87a3f47249a670210`、build/deployともsuccess
 
-失敗を繰り返していた独自のPagesデプロイworkflowは、GitHub標準のブランチ公開と二重になるため削除します。mainへのpushによる標準Pagesビルドを唯一の公開経路にします。
+Pages用artifactを調査し、除外設定が反映されたことを確認しました。独自のdeploy-pages workflowはGitHub標準のmainブランチ公開と二重になり、権限エラーを起こしていたため削除済みです。今後は標準Pagesビルドを唯一の公開経路とします。
 
-公開URL：[https://show928.github.io/TextVideoEditerV2.9/](https://show928.github.io/TextVideoEditerV2.9/)
+## ブラウザー確認
 
-## リポジトリ構成
-
-```text
-/
-├── README.md
-├── index.html
-├── mediabunny-1.65.2.gz.js
-├── _config.yml
-├── 開発履歴/
-│   └── feature-v2.9.148-preview-transform/
-└── 設計md/
-    ├── 00_ドキュメント索引.md
-    ├── 開発運用ルール.md
-    ├── 現状整理・再開手順.md
-    ├── Pages自動公開.md
-    └── V2.9.147 / V2.9.148 の仕様・検証資料
-```
+Playwright/ChromiumによるHTMLのインメモリ読込では、V2.9.148のタイトル、画面DOM、ボタン、canvasの生成を確認しました。ただし実サイト・localhost・file URLへのブラウザー遷移は実行環境の管理ポリシーで拒否され、originがnullの制限付き確認です。また、2件の旧モーション拡張ランタイムエラーを観測したため、実ブラウザー受入完了とはしていません。詳細は [受入テスト計画](./設計md/V2.9.148_受入テスト計画.md) を参照してください。
 
 ## 開発手順
 
