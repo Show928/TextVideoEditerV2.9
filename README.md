@@ -19,12 +19,12 @@
 - 運用ブランチ：`main` のみ（旧featureブランチ削除済み）
 - アプリ版数：V2.9.148
 - 正本：ルートの `index.html`
-- index.html：3,642,724 bytes
-- index.html Git blob SHA：`eb7f7aa2092632745174c8b0079ca6237d6acc50`
+- index.html：3,643,675 bytes
+- index.html Git blob SHA：`8ef24fe3ee2265b77b8ed094b93ee30cc1284926`
 - DB_VERSION：11（維持）
 - 依存ファイル：`mediabunny-1.65.2.gz.js`（394,527 bytes）
 - 依存ファイル Git blob SHA：`ac13613490d9b1b86c0edd1253637eb8332dcdff`
-- 配布に必要な2ファイル合計：4,037,251 bytes
+- 配布に必要な2ファイル合計：4,038,202 bytes
 - Mediabunnyの版数、MPL-2.0表示、gzip遅延読み込み方式は維持
 
 ## ブランチ一本化
@@ -39,7 +39,7 @@
 - ±180度境界をまたぐ回転角の連続累積
 - Escape、pointercancel、lostpointercapture、blur、visibilitychangeによる編集キャンセル
 
-静的構文検査25/25と決定的ロジック試験の合格記録があります。実ブラウザー、IndexedDB、実メディア書き出し、音声・映像同期の受入試験は未完了です。
+静的構文検査25/25と決定的ロジック試験の合格記録があります。2026-12-08には旧モーション拡張のIIFEスコープ境界を修正し、V2.9.142〜147を含む19診断群377/377件を制限付きChromiumインメモリ実行で確認しました。実ブラウザー、実IndexedDB保存、実メディア書き出し、音声・映像同期の受入試験は未完了です。
 
 詳細：[V2.9.148 実装・検証記録](./設計md/V2.9.148_実装・検証記録.md)
 
@@ -58,7 +58,7 @@ Pages用artifactを調査し、除外設定が反映されたことを確認し�
 
 ## ブラウザー確認
 
-Playwright/ChromiumによるHTMLのインメモリ読込では、V2.9.148のタイトル、画面DOM、ボタン、canvasの生成を確認しました。ただし実サイト・localhost・file URLへのブラウザー遷移は実行環境の管理ポリシーで拒否され、originがnullの制限付き確認です。また、2件の旧モーション拡張ランタイムエラーを観測したため、実ブラウザー受入完了とはしていません。詳細は [受入テスト計画](./設計md/V2.9.148_受入テスト計画.md) を参照してください。
+Playwright/ChromiumでPages artifact由来HTMLをインメモリDOMへ読み込み、タイトル・363個のbutton要素・2個のcanvasを確認しました。親IIFE内でモーション拡張の登録関数を作成し、元のscript位置で実行する修正により、以前の2件のReferenceErrorは再現しなくなりました。19診断群377/377件、pageerror 0件、console.error 0件、warning 0件です。ただしoriginがnullのため実IndexedDB永続化試験ではありません。実サイト・localhost・file URLへの遷移も実行環境の管理ポリシーで拒否されており、実ブラウザー受入は未完了です。詳細は [受入テスト計画](./設計md/V2.9.148_受入テスト計画.md) を参照してください。
 
 ## 開発手順
 

@@ -21834,6 +21834,684 @@ window.TextVideoEditerV29146Bridge=Object.freeze({
  retimeContract:tveV29146RetimeContract
 });
 
+
+/* Scoped compatibility installers: run at their original parser positions while retaining access to this editor IIFE. */
+window.__tveScopedMotionInstallers=window.__tveScopedMotionInstallers||Object.create(null);
+window.__tveScopedMotionInstallers.v29142=()=>{
+
+(()=>{
+ 'use strict';
+ if(window.__tveV29142Installed)return;window.__tveV29142Installed=true;
+ const K=window.TextVideoEditerKeyframeEngine;
+ const clone=value=>JSON.parse(JSON.stringify(value??null));
+ const own=(obj,key)=>Object.prototype.hasOwnProperty.call(obj||{},key);
+ const uniqueId=()=>typeof uid==='function'?uid('motion-preset'):('motion-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10));
+ function buildMultiClipMove(elements,property,frames,delta){
+  if(!Array.isArray(elements)||elements.length<2)throw new Error('2件以上のクリップを選択してください');
+  if(!Array.isArray(frames)||!frames.length||!frames.every(Number.isSafeInteger))throw new TypeError('移動するフレームを整数で指定してください');
+  if(!Number.isSafeInteger(delta)||delta===0)throw new TypeError('移動量は0以外の整数で指定してください');
+  const picked=[...new Set(frames)].sort((a,b)=>a-b),updates=[];
+  for(const element of elements){
+   const duration=tveProjectKeyframeDuration(element),source=element.animationContract||{version:1,channels:[]};
+   if(!tveProjectKeyframeProps(element).some(item=>item.path===property))throw new Error(`${element.name||element.id} は ${property} を編集できません`);
+   const contract=clone(source),channel=contract.channels?.find(item=>item.property===property);
+   if(!channel)throw new Error(`${element.name||element.id} に対象チャンネルがありません`);
+   const byFrame=new Map(channel.keyframes.map(key=>[key.frame,key]));
+   for(const frame of picked)if(!byFrame.has(frame))throw new Error(`${element.name||element.id} に ${frame}F のキーがありません`);
+   const targets=picked.map(frame=>frame+delta);
+   if(targets.some(frame=>frame<0||frame>=duration))throw new RangeError(`${element.name||element.id} の移動先がクリップ範囲外です`);
+   if(new Set(targets).size!==targets.length)throw new Error('移動先フレームが重複します');
+   const moving=new Set(picked),occupied=new Set(channel.keyframes.filter(key=>!moving.has(key.frame)).map(key=>key.frame));
+   for(const target of targets)if(occupied.has(target))throw new Error(`${element.name||element.id} の ${target}F に既存キーがあります`);
+   for(let index=0;index<picked.length;index++)byFrame.get(picked[index]).frame=targets[index];
+   channel.keyframes.sort((a,b)=>a.frame-b.frame);
+   const checked=K.validateContract(contract,{durationFrames:duration});if(!checked.valid)throw new Error(`${element.name||element.id}：${checked.errors.join(' / ')}`);
+   updates.push({id:String(element.id),contract:checked.contract,frames:targets});
+  }
+  return updates;
+ }
+ function commitMultiClipMove(elements,property,frames,delta){
+  const updates=buildMultiClipMove(elements,property,frames,delta);
+  const ok=commit('複数クリップのキーフレームを一括移動',project=>{
+   const map=new Map(project.elements.map(element=>[String(element.id),element]));
+   for(const row of updates){const target=map.get(row.id);if(!target)throw new Error(`対象クリップが見つかりません：${row.id}`);target.animationContract=row.contract;}
+  });
+  if(ok){toast(`${elements.length}件のクリップで ${frames.length}個のキーを一括移動しました`);try{renderTimeline();renderSelection();}catch{}}
+  return ok;
+ }
+ function rebaseEffectContract(contract,from,to,kind,duration){
+  const next=clone(contract||{version:1,channels:[]});let removed=0,remapped=0;
+  for(const channel of [...(next.channels||[])]){
+   const match=String(channel.property||'').match(/^effects\.cutEdit\[(\d{1,3})\]\.parameters\.([A-Za-z][A-Za-z0-9_-]{0,63})$/);if(!match)continue;
+   const index=Number(match[1]);let mapped=index;
+   if(kind==='delete'){if(index===from){next.channels=next.channels.filter(item=>item!==channel);removed++;continue;}if(index>from)mapped=index-1;}
+   else if(kind==='move'){
+    if(index===from)mapped=to;
+    else if(from<to&&index>from&&index<=to)mapped=index-1;
+    else if(from>to&&index>=to&&index<from)mapped=index+1;
+   }
+   if(mapped!==index){channel.property=`effects.cutEdit[${mapped}].parameters.${match[2]}`;remapped++;}
+  }
+  const checked=K.validateContract(next,{durationFrames:duration});if(!checked.valid)throw new Error('エフェクト変更後のキーフレーム参照が不正です：'+checked.errors.join(' / '));
+  return {contract:checked.contract,removed,remapped};
+ }
+ function presetBundleValidate(bundle){
+  if(!bundle||typeof bundle!=='object'||Array.isArray(bundle)||bundle.schema!=='TextVideoEditer.MotionPresetBundle'||bundle.version!==1||!Array.isArray(bundle.presets))throw new TypeError('モーションプリセットJSONの形式が違います');
+  if(bundle.presets.length<1||bundle.presets.length>24)throw new RangeError('JSON内のプリセットは1〜24件にしてください');
+  const names=new Set(),out=[];
+  for(const row of bundle.presets){
+   if(!row||typeof row!=='object'||Array.isArray(row))throw new TypeError('プリセット項目が不正です');
+   const name=String(row.name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)throw new TypeError('プリセット名が空です');
+   const key=name.toLocaleLowerCase();if(names.has(key))throw new Error(`JSON内に重複した名前があります：${name}`);names.add(key);
+   const contract=K.normalizeContract(row.animationContract||{}),count=contract.channels.reduce((sum,channel)=>sum+channel.keyframes.length,0);
+   if(!contract.channels.length||contract.channels.length>32||count>500)throw new RangeError(`${name} のチャンネル／キー数が上限を超えています`);
+   const effectRequirements=(Array.isArray(row.effectRequirements)?row.effectRequirements:[]).map(item=>{
+    if(!item||typeof item!=='object'||!/^effects\.cutEdit\[\d{1,3}\]\.parameters\.[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(String(item.path||''))||!String(item.effectType||'').trim()||String(item.effectType).length>40)throw new TypeError(`${name} のエフェクト参照要件が不正です`);
+    if(!contract.channels.some(channel=>channel.property===item.path))throw new Error(`${name} のエフェクト参照がチャンネルと一致しません`);
+    return {path:String(item.path),effectType:String(item.effectType)};
+   });
+   if(effectRequirements.length>32)throw new RangeError(`${name} のエフェクト参照要件が多すぎます`);
+   const sourceType=String(row.sourceType||'any');if(sourceType.length>32)throw new TypeError('sourceTypeが長すぎます');
+   const category=['intro','outro','loop','title','audio','custom'].includes(String(row.category||''))?String(row.category):'custom';out.push({id:uniqueId(),name,sourceType,category,favorite:row.favorite===true,tags:Array.isArray(row.tags)?row.tags.map(tag=>String(tag).slice(0,24)).slice(0,8):[],animationContract:contract,effectRequirements});
+  }
+  return out;
+ }
+ function exportPresetBundle(){
+  const presets=tveProjectKeyframeSavedPresets();if(!presets.length)throw new Error('先にモーションプリセットを保存してください');
+  const bundle={schema:'TextVideoEditer.MotionPresetBundle',version:1,application:'TextVideoEditer',applicationVersion:'2.9.148',exportedAt:new Date().toISOString(),presets:presets.map(item=>({name:item.name,sourceType:item.sourceType,category:item.category||'custom',favorite:item.favorite===true,tags:item.tags||[],animationContract:item.animationContract,effectRequirements:item.effectRequirements||[]}))};
+  const blob=new Blob([JSON.stringify(bundle,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='TextVideoEditer_MotionPresets_V2.9.146.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);return bundle.presets.length;
+ }
+ async function importPresetFile(file){
+  if(!file)throw new Error('JSONファイルを選択してください');if(file.size>256*1024)throw new RangeError('JSONファイルは256KB以下にしてください');
+  let parsed;try{parsed=JSON.parse(await file.text())}catch{throw new Error('JSONを読み取れません。ファイル形式を確認してください')}
+  const incoming=presetBundleValidate(parsed),existing=tveProjectKeyframeSavedPresets();
+  if(existing.length+incoming.length>24)throw new RangeError(`保存上限24件を超えます（現在${existing.length}件）`);
+  const names=new Set(existing.map(item=>item.name.toLocaleLowerCase()));
+  for(const row of incoming){const key=row.name.toLocaleLowerCase();if(names.has(key))throw new Error(`同じ名前のプリセットが既にあります：${row.name}`);names.add(key)}
+  const merged=[...existing,...incoming];
+  const ok=commit('モーションプリセットJSONを読み込み',project=>{project.projectSettings=project.projectSettings||{};project.projectSettings.keyframeMotionPresets=merged;});
+  if(ok){toast(`${incoming.length}件のモーションプリセットを読み込みました`);try{renderProjectKeyframePanel(selected())}catch{}}
+  return ok?incoming.length:0;
+ }
+ function bezierPointToValues(svg,point){
+  const rect=svg.getBoundingClientRect();if(!rect.width||!rect.height)throw new Error('Bezierグラフの表示領域を取得できません');
+  const x=(point.clientX-rect.left)/rect.width*200,y=(point.clientY-rect.top)/rect.height*160;
+  return {x:Math.max(0,Math.min(1,(x-20)/160)),y:Math.max(-1,Math.min(2,(140-y)/100))};
+ }
+ function graphHandlePoint(x,y){return {x:20+160*Math.max(0,Math.min(1,x)),y:Math.max(12,Math.min(148,140-100*Math.max(-.08,Math.min(1.28,y))))};}
+ function drawBezierGraph(host){
+  const svg=host.querySelector('#tveProjectKfBezierGraph');if(!svg)return;
+  const read=id=>Number(host.querySelector('#'+id)?.value);
+  const x1=Number.isFinite(read('tveProjectKfX1'))?read('tveProjectKfX1'):.25,y1=Number.isFinite(read('tveProjectKfY1'))?read('tveProjectKfY1'):.1,x2=Number.isFinite(read('tveProjectKfX2'))?read('tveProjectKfX2'):.25,y2=Number.isFinite(read('tveProjectKfY2'))?read('tveProjectKfY2'):1;
+  const p1=graphHandlePoint(x1,y1),p2=graphHandlePoint(x2,y2);
+  const path=svg.querySelector('.tve-kf-curve');if(path)path.setAttribute('d',`M20 140 C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, 180 40`);
+  const l1=svg.querySelector('[data-guide="1"]'),l2=svg.querySelector('[data-guide="2"]'),h1=svg.querySelector('[data-handle="1"]'),h2=svg.querySelector('[data-handle="2"]');
+  if(l1){l1.setAttribute('x2',p1.x);l1.setAttribute('y2',p1.y)}if(l2){l2.setAttribute('x1',p2.x);l2.setAttribute('y1',p2.y)}
+  if(h1){h1.setAttribute('cx',p1.x);h1.setAttribute('cy',p1.y)}if(h2){h2.setAttribute('cx',p2.x);h2.setAttribute('cy',p2.y)}
+ }
+ function addBezierGraph(host){
+  if(!host?.querySelector('.tve-kf-editor')||host.querySelector('#tveProjectKfBezierGraph'))return;
+  const status=host.querySelector('#tveProjectKfStatus');if(!status)return;
+  const card=document.createElement('section');card.className='tve-kf-card';card.innerHTML=`<div class="section-label">Bezierカーブ・グラフィカル編集</div><div class="tve-kf-bezier-card"><svg id="tveProjectKfBezierGraph" class="tve-kf-bezier-graph" viewBox="0 0 200 160" role="img" aria-label="Bezierイージング曲線。制御点をドラッグできます"><path d="M20 140 L180 140 M20 40 L180 40 M20 40 L20 140 M180 40 L180 140" class="tve-kf-guide"/><path d="M20 140 C60 124 60 40 180 40" class="tve-kf-curve"/><line data-guide="1" x1="20" y1="140" x2="60" y2="124" class="tve-kf-guide"/><line data-guide="2" x1="140" y1="40" x2="180" y2="40" class="tve-kf-guide"/><circle data-handle="1" cx="60" cy="124" r="6" fill="#48b6e5"/><circle data-handle="2" cx="140" cy="40" r="6" fill="#f4b942"/><text x="20" y="155" font-size="8" fill="currentColor">0</text><text x="174" y="155" font-size="8" fill="currentColor">1</text><text x="5" y="43" font-size="8" fill="currentColor">1</text></svg><div><div class="help">青・黄の制御点をドラッグすると数値欄へ反映します。点のY値は -1〜2、X値は0〜1で調整できます。</div><div class="tve-kf-toolbar"><button type="button" class="primary-btn small" data-tve-kf-bezier-commit>現在フレームへBezierキーを保存</button></div><div class="help" id="tveProjectKfBezierStatus" role="status">グラフ操作は保存ボタンを押すまでプロジェクトを変更しません。</div></div></div>`;
+  status.parentNode.insertBefore(card,status);drawBezierGraph(host);
+  const svg=card.querySelector('svg');let active=null;
+  const handleDown=event=>{const handle=event.target.closest?.('[data-handle]');if(!handle)return;event.preventDefault();active=handle.dataset.handle;try{handle.setPointerCapture(event.pointerId)}catch{}};
+  const handleMove=event=>{if(!active)return;event.preventDefault();try{const values=bezierPointToValues(svg,event),prefix=active==='1'?'X1':'X2',yprefix=active==='1'?'Y1':'Y2';const x=card.querySelector('#tveProjectKf'+prefix),y=card.querySelector('#tveProjectKf'+yprefix);if(x)x.value=values.x.toFixed(3);if(y)y.value=values.y.toFixed(3);drawBezierGraph(card)}catch{}};
+  const handleUp=()=>{active=null};svg.addEventListener('pointerdown',handleDown);svg.addEventListener('pointermove',handleMove);svg.addEventListener('pointerup',handleUp);svg.addEventListener('pointercancel',handleUp);
+  card.querySelectorAll('#tveProjectKfX1,#tveProjectKfY1,#tveProjectKfX2,#tveProjectKfY2').forEach(input=>input.addEventListener('input',()=>drawBezierGraph(card)));
+ }
+ function addPresetJsonTools(host){
+  const editor=host?.querySelector('.tve-kf-editor');if(!editor||editor.querySelector('.tve-kf-import-tools'))return;
+  const bar=document.createElement('div');bar.className='tve-kf-import-tools';bar.innerHTML=`<button type="button" class="subtle-btn small" data-tve-kf-preset-export>モーションJSONを書き出し</button><button type="button" class="subtle-btn small" data-tve-kf-preset-import>モーションJSONを読み込み</button><input type="file" accept="application/json,.json" data-tve-kf-preset-file hidden><span class="help">最大24件／256KB。読み込みは重複名・不正なキー・エフェクト参照を検証します。</span>`;
+  const status=editor.querySelector('#tveProjectKfStatus');if(status)status.parentNode.insertBefore(bar,status);else editor.append(bar);
+ }
+ const originalRender=renderProjectKeyframePanel;
+ if(typeof originalRender==='function')renderProjectKeyframePanel=function(element){const result=originalRender.apply(this,arguments);const host=document.getElementById('timelineExtensionKeyframesContent');if(host){addPresetJsonTools(host);if(tveProjectKeyframeSelectedElements().length===1)addBezierGraph(host);if(tveProjectKeyframeSelectedElements().length>1)addMultiBatchMoveTools(host)}return result};
+ function addMultiBatchMoveTools(host){
+  const editor=host?.querySelector('.tve-kf-editor');if(!editor||editor.querySelector('.tve-kf-batch-move'))return;
+  const first=editor.querySelector('.tve-kf-card');if(!first)return;
+  const box=document.createElement('div');box.className='tve-kf-batch-move';box.innerHTML=`<div class="field"><label for="tveProjectKfMultiMoveFrames">共通のキー位置（例：0,12,24）</label><input id="tveProjectKfMultiMoveFrames" type="text" inputmode="numeric" placeholder="0, 12, 24"></div><div class="field"><label for="tveProjectKfMultiMoveDelta">移動量（±F）</label><input id="tveProjectKfMultiMoveDelta" type="number" step="1" value="5"></div><button type="button" class="primary-btn small" data-tve-kf-multi-move>選択クリップのキーを一括移動</button>`;
+  const note=document.createElement('div');note.className='help';note.textContent='選択中のすべてのクリップに同じプロパティ・同じフレーム位置のキーがある場合だけ、まとめて移動します。タイムライン上のマーカーをドラッグしても同じ検証を行います。';first.append(box,note);
+ }
+ const originalDragCommit=window.tveProjectKeyframeMarkerDragCommit;
+ if(typeof originalDragCommit==='function')window.tveProjectKeyframeMarkerDragCommit=function(drag,newFrame){
+  const ids=typeof timelineMultiIds==='function'?timelineMultiIds().map(String):[];
+  if(ids.length<2||!ids.includes(String(drag.elementId)))return originalDragCommit.call(this,drag,newFrame);
+  const property=String(drag.property||tveProjectKeyframeMarkerProperty(drag.properties,drag.elementId));
+  const frames=drag.selectedFrames?.length?drag.selectedFrames.slice():[drag.startFrame];
+  const delta=newFrame-drag.startFrame;if(!delta)return false;
+  const elements=ids.map(id=>getElement(id)).filter(Boolean);if(elements.length!==ids.length)throw new Error('選択クリップの一部が見つかりません');
+  const ok=commitMultiClipMove(elements,property,frames,delta);
+  if(ok){tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(drag.elementId),property,frame:newFrame,selectedFrames:frames.map(frame=>frame+delta)};try{renderProjectKeyframePanel(selected())}catch{}}
+  return ok;
+ };
+ // Intercept local effect removal/reordering so animation paths are rebased in the same undoable commit.
+ document.addEventListener('click',event=>{
+  const del=event.target.closest?.('[data-effect-delete]'),move=event.target.closest?.('[data-effect-move]'),button=del||move;if(!button||button.dataset.effectDelete==='global'||button.dataset.effectMove==='global')return;
+  const element=getElement(state.selectedId);if(!element)return;
+  const index=Number(button.dataset.index),oldChain=Array.isArray(element.effects?.cutEdit)?element.effects.cutEdit:[];if(!Number.isSafeInteger(index)||index<0||index>=oldChain.length)return;
+  const nextChain=clone(oldChain);let kind,from=index,to=index,label;
+  if(del){kind='delete';nextChain.splice(index,1);label='エフェクト削除とキーフレーム参照整理'}
+  else{const target=index+Number(button.dataset.dir);if(!Number.isSafeInteger(target)||target<0||target>=oldChain.length)return;kind='move';to=target;[nextChain[from],nextChain[to]]=[nextChain[to],nextChain[from]];label='エフェクト順序変更とキーフレーム参照整理'}
+  let rebased;try{rebased=rebaseEffectContract(element.animationContract,from,to,kind,tveProjectKeyframeDuration(element))}catch(error){event.preventDefault();event.stopImmediatePropagation();toast('エフェクトを変更できません：'+String(error?.message||error));return}
+  event.preventDefault();event.stopImmediatePropagation();
+  const ok=commit(label,project=>{const target=project.elements.find(item=>String(item.id)===String(element.id));if(!target)throw new Error('対象クリップが見つかりません');target.effects=target.effects||{};target.effects.cutEdit=nextChain;target.animationContract=rebased.contract;});
+  if(ok){const msg=kind==='delete'?`エフェクトを削除し、関連キー${rebased.removed}件を除去・${rebased.remapped}件を再参照しました`:`エフェクトを並べ替え、キーフレーム参照${rebased.remapped}件を更新しました`;toast(msg);try{renderEffects();renderTimeline();renderSelection()}catch{}}
+ },true);
+ document.addEventListener('click',event=>{
+  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
+  if(event.target.closest('[data-tve-kf-multi-move]')){
+   try{const property=String(host.querySelector('#tveProjectKfMultiProperty')?.value||tveProjectKeyframeUiState.property),raw=String(host.querySelector('#tveProjectKfMultiMoveFrames')?.value||''),frames=raw.split(',').map(part=>part.trim()).filter(Boolean).map(Number),delta=Number(host.querySelector('#tveProjectKfMultiMoveDelta')?.value);if(!frames.length||frames.some(frame=>!Number.isSafeInteger(frame)))throw new TypeError('キー位置を整数で入力してください');const ids=timelineMultiIds().map(String),elements=ids.map(id=>getElement(id)).filter(Boolean);if(elements.length!==ids.length)throw new Error('選択クリップを読み取れません');if(commitMultiClipMove(elements,property,frames,delta))renderProjectKeyframePanel(selected())}catch(error){toast('一括移動できません：'+String(error?.message||error))}return;
+  }
+  if(event.target.closest('[data-tve-kf-preset-export]')){try{const count=exportPresetBundle();toast(`${count}件のモーションプリセットを書き出しました`)}catch(error){toast(String(error?.message||error))}return}
+  if(event.target.closest('[data-tve-kf-preset-import]')){host.querySelector('[data-tve-kf-preset-file]')?.click();return}
+  if(event.target.closest('[data-tve-kf-bezier-commit]')){
+   try{const element=selected(),property=String(host.querySelector('#tveProjectKfProperty')?.value||tveProjectKeyframeUiState.property),frame=Number(host.querySelector('#tveProjectKfFrame')?.value),duration=tveProjectKeyframeDuration(element);if(!Number.isSafeInteger(frame)||frame<0||frame>=duration)throw new RangeError('フレームがクリップ範囲外です');const current=K.applyToElement(element,frame,{durationFrames:duration}),evaluated=tveProjectKeyframeReadPath(current,property),value=Number.isFinite(Number(evaluated))?Number(evaluated):Number(host.querySelector('#tveProjectKfValue')?.value);const easing={x1:Number(host.querySelector('#tveProjectKfX1')?.value),y1:Number(host.querySelector('#tveProjectKfY1')?.value),x2:Number(host.querySelector('#tveProjectKfX2')?.value),y2:Number(host.querySelector('#tveProjectKfY2')?.value)};const next=K.upsertKeyframe(element.animationContract||{},property,frame,value,{interpolation:'bezier',easing});if(tveCommitProjectKeyframe(element.id,next,'Bezierカーブを保存')){tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(element.id),property,frame};toast('Bezierカーブを保存しました');renderProjectKeyframePanel(element)}}catch(error){toast('Bezierを保存できません：'+String(error?.message||error))}return;
+  }
+ },true);
+ document.addEventListener('change',async event=>{
+  const input=event.target.closest?.('[data-tve-kf-preset-file]');if(!input)return;const file=input.files?.[0];try{const count=await importPresetFile(file);if(count)renderProjectKeyframePanel(selected())}catch(error){toast('JSONを読み込めません：'+String(error?.message||error))}finally{input.value=''}
+ });
+ document.addEventListener('input',event=>{const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host||!event.target.matches('#tveProjectKfX1,#tveProjectKfY1,#tveProjectKfX2,#tveProjectKfY2'))return;drawBezierGraph(host)});
+ const diagnostics={
+  version:'2.9.145',
+  buildMultiClipMove, rebaseEffectContract, presetBundleValidate, bezierPointToValues,
+  selfTest(){const checks=[],check=(name,fn)=>{try{checks.push({name,passed:fn()===true})}catch(error){checks.push({name,passed:false,error:String(error?.message||error)})}};
+   check('multi-clip movement preserves key spacing in every clip',()=>{const mk=(id)=>({id,type:'video',timing:{duration:4},animationContract:{version:1,channels:[{id:'x',property:'transform.x',keyframes:[{frame:0,value:1},{frame:5,value:2},{frame:10,value:3}]}]}});const updates=buildMultiClipMove([mk('a'),mk('b')],'transform.x',[0,5],3);return updates.length===2&&updates.every(row=>row.contract.channels[0].keyframes.map(key=>key.frame).join(',')==='3,8,10')});
+   check('multi-clip movement rejects a missing counterpart key',()=>{const a={id:'a',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}},b={id:'b',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:1,value:1}]}]}};try{buildMultiClipMove([a,b],'transform.x',[0],1);return false}catch{return true}});
+   check('multi-clip movement rejects destination collisions atomically',()=>{const mk=(id)=>({id,type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1},{frame:2,value:2}]}]}});try{buildMultiClipMove([mk('a'),mk('b')],'transform.x',[0],2);return false}catch{return true}});
+   check('effect delete removes deleted parameter lanes and shifts following indexes',()=>{const c={version:1,channels:[{property:'effects.cutEdit[0].parameters.radius',keyframes:[{frame:0,value:1}]},{property:'effects.cutEdit[2].parameters.amount',keyframes:[{frame:0,value:.2}]}]};const r=rebaseEffectContract(c,0,0,'delete',30);return r.removed===1&&r.remapped===1&&r.contract.channels[0].property==='effects.cutEdit[1].parameters.amount'});
+   check('effect reorder remaps crossed indexes',()=>{const c={version:1,channels:[0,1,2].map(i=>({property:`effects.cutEdit[${i}].parameters.radius`,keyframes:[{frame:0,value:i}]}))};const r=rebaseEffectContract(c,0,2,'move',30);return r.contract.channels.map(x=>x.property).join('|')==='effects.cutEdit[2].parameters.radius|effects.cutEdit[0].parameters.radius|effects.cutEdit[1].parameters.radius'});
+   check('preset bundle validates normalized contracts and assigns fresh ids',()=>{const b={schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:[{name:'Test',sourceType:'video',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}}]};const a=presetBundleValidate(b);return a.length===1&&a[0].name==='Test'&&!!a[0].id});
+   check('preset bundle rejects duplicates and unsafe effect paths',()=>{const dup={schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:[{name:'A',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}},{name:'a',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}}]};let d=false;try{presetBundleValidate(dup)}catch{d=true}const bad={schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:[{name:'B',animationContract:{channels:[{property:'effects.cutEdit[0].parameters.__proto__',keyframes:[{frame:0,value:1}]}]},effectRequirements:[{path:'effects.cutEdit[0].parameters.__proto__',effectType:'blur'}]}]};let x=false;try{presetBundleValidate(bad)}catch{x=true}return d&&x});
+   check('bezier graph coordinate conversion stays bounded',()=>{const svg={getBoundingClientRect:()=>({left:0,top:0,width:200,height:160})};const a=bezierPointToValues(svg,{clientX:100,clientY:80}),b=bezierPointToValues(svg,{clientX:-100,clientY:800});return a.x>=0&&a.x<=1&&a.y>=-1&&a.y<=2&&b.x===0&&b.y===-1});
+   check('multi-clip validation does not mutate original project contracts',()=>{const a={id:'a',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1},{frame:4,value:2}]}]}},b={id:'b',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:3},{frame:4,value:4}]}]}};const before=JSON.stringify([a.animationContract,b.animationContract]);buildMultiClipMove([a,b],'transform.x',[0],1);return JSON.stringify([a.animationContract,b.animationContract])===before});
+   check('multi-clip movement deduplicates repeated selected frame positions',()=>{const mk=id=>({id,type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1},{frame:5,value:2}]}]}});const rows=buildMultiClipMove([mk('a'),mk('b')],'transform.x',[0,0],1);return rows.every(row=>row.contract.channels[0].keyframes.map(key=>key.frame).join(',')==='1,5')});
+   check('effect rebase preserves non-effect animation lanes',()=>{const c={version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:2}]},{property:'effects.cutEdit[1].parameters.radius',keyframes:[{frame:0,value:4}]}]};const r=rebaseEffectContract(c,0,0,'delete',30);return r.contract.channels.length===2&&r.contract.channels[0].property==='transform.x'&&r.contract.channels[1].property==='effects.cutEdit[0].parameters.radius'});
+   check('preset bundle enforces the 24-item limit',()=>{const p={name:'x',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}};try{presetBundleValidate({schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:Array.from({length:25},(_,i)=>({...p,name:'p'+i}))});return false}catch{return true}});
+   check('project DB version remains unchanged',()=>typeof DB_VERSION==='number'&&DB_VERSION===11);
+   return {passed:checks.filter(row=>row.passed).length,total:checks.length,checks};
+  }
+ };
+ window.TextVideoEditerV29142Diagnostics=Object.freeze(diagnostics);
+})();
+
+};
+window.__tveScopedMotionInstallers.v29144=()=>{
+
+(()=>{
+ 'use strict';
+ if(window.__tveV29144Installed)return;window.__tveV29144Installed=true;
+ const K=window.TextVideoEditerKeyframeEngine;
+ const clone=value=>JSON.parse(JSON.stringify(value??null));
+ const own=(obj,key)=>Object.prototype.hasOwnProperty.call(obj||{},key);
+ const CATEGORIES=window.TVE_V29143_CATEGORIES||{intro:'イントロ',outro:'アウトロ',loop:'ループ',title:'タイトル',audio:'音声',custom:'カスタム'};
+ let presetEditState=null, previewFrame=null, previewRaf=0, lastPreviewSignature='';
+ const categoryAllowed=new Set(Object.keys(CATEGORIES));
+ function readPath(object,path){return typeof tveProjectKeyframeReadPath==='function'?tveProjectKeyframeReadPath(object,path):String(path).split('.').reduce((v,k)=>v?.[k],object)}
+ function durationOf(element){return Math.max(1,Number(tveProjectKeyframeDuration(element))||1)}
+ function buildSynchronizedContracts(elements,sourceId,property){
+  if(!Array.isArray(elements)||elements.length<2)throw new Error('2件以上のクリップを選択してください');
+  const unique=new Set(elements.map(item=>String(item?.id||'')));if(unique.size!==elements.length||unique.has(''))throw new Error('クリップIDが重複または空です');
+  const source=elements.find(item=>String(item.id)===String(sourceId));if(!source)throw new Error('基準クリップが見つかりません');
+  if(!elements.every(item=>tveProjectKeyframeProps(item).some(spec=>spec.path===property)))throw new Error('選択クリップの一部がこのチャンネルに対応していません');
+  const sourceDuration=durationOf(source),sourceContract=K.normalizeContract(source.animationContract||{}),sourceChannel=sourceContract.channels.find(channel=>channel.property===property);
+  if(!sourceChannel||sourceChannel.keyframes.length<2)throw new Error('基準クリップに2個以上のキーフレームが必要です');
+  const sourceKeys=sourceChannel.keyframes.map(key=>clone(key)).sort((a,b)=>a.frame-b.frame);
+  const updates=[];
+  for(const target of elements){
+   const targetDuration=durationOf(target),contract=K.normalizeContract(target.animationContract||{}),existing=contract.channels.find(channel=>channel.property===property);
+   const denominator=Math.max(1,sourceDuration-1),targetMax=targetDuration-1;
+   const mapped=sourceKeys.map(key=>({source:key,frame:Math.round((key.frame/denominator)*targetMax)}));
+   const frameSet=new Set();for(const row of mapped){if(!Number.isSafeInteger(row.frame)||row.frame<0||row.frame>=targetDuration)throw new RangeError(`${target.name||target.id} の同期位置が範囲外です`);if(frameSet.has(row.frame))throw new Error(`${target.name||target.id} は尺が短く、キー位置が重複します`);frameSet.add(row.frame)}
+   const next={...contract,channels:contract.channels.filter(channel=>channel.property!==property)};
+   for(const row of mapped){
+    const sampled=K.applyToElement(target,row.frame,{durationFrames:targetDuration});
+    const raw=readPath(sampled,property),fallback=readPath(target,property),value=Number.isFinite(Number(raw))?Number(raw):Number(fallback);
+    if(!Number.isFinite(value))throw new Error(`${target.name||target.id} の ${property} を評価できません`);
+    const sourceKey=row.source,mode=['linear','hold','bezier'].includes(sourceKey.interpolation)?sourceKey.interpolation:(sourceChannel.interpolation||'linear');
+    const options={interpolation:mode};if(sourceKey.easing&&typeof sourceKey.easing==='object')options.easing=clone(sourceKey.easing);
+    const built=K.upsertKeyframe(next,property,row.frame,value,options);
+    next.channels=built.channels;
+   }
+   const validation=K.validateContract(next,{durationFrames:targetDuration});if(!validation.valid)throw new Error(`${target.name||target.id}：${validation.errors.join(' / ')}`);
+   updates.push({id:String(target.id),contract:validation.contract,frames:mapped.map(row=>row.frame),sampledValues:mapped.map(row=>Number(readPath(K.applyToElement(target,row.frame,{durationFrames:targetDuration}),property)))});
+  }
+  return updates;
+ }
+ function buildPresetOverwrite(presets,id,source,draft){
+  const rows=Array.isArray(presets)?clone(presets):[],index=rows.findIndex(item=>String(item.id)===String(id));if(index<0)throw new Error('上書き対象のプリセットが見つかりません');
+  if(!source||!source.id)throw new Error('上書き元クリップがありません');
+  const name=String(draft?.name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)throw new TypeError('プリセット名を入力してください');
+  if(rows.some((item,i)=>i!==index&&String(item.name||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase()))throw new Error('同じ名前のプリセットが既にあります');
+  const category=categoryAllowed.has(String(draft?.category))?String(draft.category):'custom';
+  const tags=[...new Set(String(draft?.tags||'').split(',').map(x=>x.trim().slice(0,24)).filter(Boolean))].slice(0,8);
+  const contract=K.normalizeContract(source.animationContract||{}),duration=durationOf(source),validation=K.validateContract(contract,{durationFrames:duration});if(!validation.valid)throw new Error(validation.errors.join(' / '));
+  const keyCount=contract.channels.reduce((n,ch)=>n+ch.keyframes.length,0);if(!contract.channels.length||contract.channels.length>32||keyCount>500)throw new RangeError('キーフレーム数またはチャンネル数が上限を超えています');
+  const effectRequirements=contract.channels.map(channel=>{
+   const match=String(channel.property).match(/^effects\.cutEdit\[(\d{1,3})\]\.parameters\.([A-Za-z][A-Za-z0-9_-]{0,63})$/);if(!match)return null;
+   const effect=source.effects?.cutEdit?.[Number(match[1])];if(!effect)throw new Error(`参照エフェクトがありません：${channel.property}`);
+   return {path:channel.property,effectType:String(effect.type||'')};
+  }).filter(Boolean);
+  rows[index]={...rows[index],id:String(rows[index].id),name,sourceType:String(source.type||'any'),category,favorite:draft?.favorite===true,tags,effectRequirements,animationContract:contract};
+  return rows;
+ }
+ function previewState(element,property,localFrame){
+  const duration=durationOf(element),frame=Math.max(0,Math.min(duration-1,Math.trunc(Number(localFrame)||0))),evaluated=K.applyToElement(element,frame,{durationFrames:duration}),raw=readPath(evaluated,property);
+  const rate=tveProjectKeyframeRate(),timelineStart=Math.max(0,Number(element.timing?.timelineStart)||0),absoluteFrame=Math.max(0,FrameEngine.secondsToFrame(timelineStart,rate,'nearest')+frame);
+  return {frame,absoluteFrame,duration,value:Number.isFinite(Number(raw))?Number(raw):null,evaluated};
+ }
+ function makeCurvePath(element,property,width=300,height=86){
+  const duration=durationOf(element),samples=Math.min(120,Math.max(24,duration)),values=[];
+  for(let i=0;i<=samples;i++){const frame=Math.round((i/samples)*(duration-1)),v=readPath(K.applyToElement(element,frame,{durationFrames:duration}),property);if(Number.isFinite(Number(v)))values.push({frame,value:Number(v)});}
+  if(!values.length)return '';
+  let min=Math.min(...values.map(v=>v.value)),max=Math.max(...values.map(v=>v.value));if(Math.abs(max-min)<1e-9){min-=.5;max+=.5}
+  const pad=8,innerW=width-pad*2,innerH=height-pad*2;
+  return values.map((row,index)=>`${index?'L':'M'}${(pad+(row.frame/Math.max(1,duration-1))*innerW).toFixed(2)},${(pad+(1-(row.value-min)/(max-min))*innerH).toFixed(2)}`).join(' ');
+ }
+ function updatePreview(host,element,property,frame){
+  if(!host||!element)return;
+  const preview=previewState(element,property,frame),valueNode=host.querySelector('[data-v144-preview-value]'),labelNode=host.querySelector('[data-v144-preview-status]'),graph=host.querySelector('[data-v144-preview-curve]'),range=host.querySelector('[data-v144-preview-frame]'),frameNode=host.querySelector('[data-v144-preview-frame-label]');
+  if(valueNode)valueNode.textContent=preview.value==null?'—':`${Number(preview.value.toFixed(4))}`;
+  if(labelNode)labelNode.textContent=`${property} · ${preview.frame}F / ${preview.duration-1}F`;
+  if(frameNode)frameNode.textContent=`${preview.frame}F`;
+  if(graph)graph.setAttribute('d',makeCurvePath(element,property));
+  if(range&&Number(range.value)!==preview.frame)range.value=String(preview.frame);
+  const signature=`${element.id}|${property}|${preview.frame}|${state.project?._revision||projectMutationRevision||0}`;
+  if(signature===lastPreviewSignature)return;
+  lastPreviewSignature=signature;
+  if(state.playing){if(labelNode)labelNode.textContent+=' · 再生中はプレビュー描画を優先';return;}
+  const canvas=document.getElementById(state.mode==='effects'?'effectCanvas':'previewCanvas');
+  if(canvas&&typeof stage7DrawPreviewCanvas==='function'&&!state.drag&&!state.previewDrag){
+   if(previewRaf)cancelAnimationFrame(previewRaf);
+   previewRaf=requestAnimationFrame(()=>{
+    previewRaf=0;
+    try{
+     const visual=(state.project?.elements||[]).filter(item=>item&&item.type!=='audio');
+     Promise.resolve(stage7DrawPreviewCanvas(canvas,visual,preview.absoluteFrame)).catch(error=>console.debug('V2.9.145 frame preview skipped:',error));
+    }catch(error){if(labelNode)labelNode.textContent+=' · プレビュー描画を開始できません';}
+   });
+  }
+ }
+ function attachPreview(editor){
+  const elements=typeof tveProjectKeyframeSelectedElements==='function'?tveProjectKeyframeSelectedElements():[selected()].filter(Boolean);
+  if(elements.length!==1)return;
+  const element=elements[0],properties=tveProjectKeyframeProps(element),property=properties.some(item=>item.path===tveProjectKeyframeUiState.property)?tveProjectKeyframeUiState.property:(properties[0]?.path||'');if(!property)return;
+  let card=editor.querySelector('.tve-v144-preview');
+  if(!card){card=document.createElement('section');card.className='tve-kf-card tve-v144-preview';card.innerHTML=`<div class="tve-v144-preview-head"><strong>モーション・リアルタイムプレビュー</strong><span class="help">共通フレーム評価</span></div><svg class="tve-v144-preview-graph" viewBox="0 0 300 86" role="img" aria-label="選択チャンネルのアニメーションカーブ"><path class="axis" d="M8 8V78H292"/><path data-v144-preview-curve d=""/></svg><div class="tve-v144-preview-toolbar"><input type="range" min="0" max="1" step="1" value="0" data-v144-preview-frame aria-label="プレビューするクリップ内フレーム"><strong data-v144-preview-frame-label>0F</strong></div><div class="tve-v144-preview-head"><span class="help" data-v144-preview-status></span><strong class="tve-v144-preview-value" data-v144-preview-value>—</strong></div><p class="help">フレームを動かすと同じプロジェクトフレーム評価経路でメインプレビューを更新します。プロジェクトの再生位置・保存データは変更しません。</p>`;
+   const tools=editor.querySelector('.tve-v29143-tools');if(tools)tools.parentNode.insertBefore(card,tools);else editor.prepend(card);
+  }
+  const range=card.querySelector('[data-v144-preview-frame]');range.max=String(Math.max(0,durationOf(element)-1));
+  const frame=Math.max(0,Math.min(Number(range.max),Number.isSafeInteger(tveProjectKeyframeUiState.frame)?tveProjectKeyframeUiState.frame:tveProjectKeyframeLocalFrame(element)));
+  range.value=String(frame);updatePreview(card,element,property,frame);
+ }
+ function attachSync(editor,tools){
+  const elements=typeof tveProjectKeyframeSelectedElements==='function'?tveProjectKeyframeSelectedElements():[];
+  let card=editor.querySelector('.tve-v144-sync');
+  if(elements.length<2){if(card)card.remove();return;}
+  const specs=tveProjectKeyframeCommonProperties(elements);if(!specs.length){if(card)card.remove();return;}
+  if(!card){card=document.createElement('section');card.className='tve-kf-card tve-v144-sync';card.innerHTML=`<div class="tve-v144-sync-head"><strong>複数クリップのモーション同期</strong><span class="help">キー位置を尺比率で整列</span></div><p class="help">基準クリップのキーフレーム時刻を各クリップの尺に合わせて正規化します。各クリップ固有の評価値は同期位置でサンプリングして保持します。全対象を1つのUndo履歴で更新します。</p><div class="tve-v144-sync-grid"><div class="field"><label for="tveV29144SyncSource">基準クリップ</label><select id="tveV29144SyncSource"></select></div><div class="field"><label for="tveV29144SyncProperty">同期チャンネル</label><select id="tveV29144SyncProperty"></select></div></div><div class="tve-kf-toolbar"><button type="button" class="primary-btn small" data-v144-motion-sync>キーフレーム時刻を同期</button></div><div class="help" data-v144-sync-status role="status" aria-live="polite"></div>`;
+   const anchor=tools||editor.lastElementChild;if(anchor)anchor.insertAdjacentElement('afterend',card);else editor.append(card);
+  }
+  const source=card.querySelector('#tveV29144SyncSource'),property=card.querySelector('#tveV29144SyncProperty'),oldSource=source.value,oldProperty=property.value;
+  source.innerHTML=elements.map(item=>`<option value="${escapeAttr(item.id)}">${escapeHtml(item.name||item.content||item.id)}</option>`).join('');
+  property.innerHTML=specs.map(item=>`<option value="${escapeAttr(item.path)}">${escapeHtml(item.label||item.path)}</option>`).join('');
+  if(elements.some(item=>String(item.id)===oldSource))source.value=oldSource;
+  if(specs.some(item=>item.path===oldProperty))property.value=oldProperty;
+ }
+ function setPresetEditForm(card,item,sourceElement){
+  const form=card?.querySelector('[data-v144-preset-editor]');if(!form)return;
+  if(!item){presetEditState=null;form.hidden=true;return;}
+  presetEditState={id:String(item.id),sourceElementId:String(sourceElement?.id||'')};
+  form.hidden=false;form.querySelector('[data-v144-preset-name]').value=item.name;
+  form.querySelector('[data-v144-preset-category]').value=categoryAllowed.has(item.category)?item.category:'custom';
+  form.querySelector('[data-v144-preset-tags]').value=(item.tags||[]).join(', ');
+  form.querySelector('[data-v144-preset-favorite]').checked=item.favorite===true;
+  form.querySelector('[data-v144-preset-source]').textContent=sourceElement?`上書き元：${sourceElement.name||sourceElement.content||sourceElement.id}`:'上書き元クリップがありません';
+ }
+ function attachPresetEditor(card){
+  if(card.querySelector('[data-v144-preset-editor]'))return;
+  const form=document.createElement('section');form.className='tve-v144-preset-editor';form.hidden=true;form.setAttribute('data-v144-preset-editor','');
+  form.innerHTML=`<div class="section-label">モーションプリセット編集・上書き保存</div><p class="help" data-v144-preset-source></p><div class="tve-v144-preset-editor-grid"><div class="field"><label>プリセット名</label><input type="text" maxlength="40" data-v144-preset-name></div><div class="field"><label>カテゴリ</label><select data-v144-preset-category>${Object.entries(CATEGORIES).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></div><div class="field"><label>タグ（カンマ区切り・最大8件）</label><input type="text" maxlength="220" data-v144-preset-tags placeholder="例：smooth, title, intro"></div><label class="tve-v143-fav-filter"><input type="checkbox" data-v144-preset-favorite> お気に入り</label></div><div class="tve-v144-preset-actions"><button type="button" class="primary-btn small" data-v144-preset-overwrite>選択クリップのモーションで上書き保存</button><button type="button" class="subtle-btn small" data-v144-preset-cancel>キャンセル</button></div><p class="help">プリセットIDは維持し、現在の上書き元クリップのキーフレーム・エフェクト要件と上記メタデータを同一履歴で保存します。</p>`;
+  const list=card.querySelector('[data-v143-preset-list]');if(list)list.insertAdjacentElement('afterend',form);else card.append(form);
+ }
+ function attach(){
+  const host=document.getElementById('timelineExtensionKeyframesContent'),editor=host?.querySelector('.tve-kf-editor');if(!editor)return;
+  const tools=editor.querySelector('.tve-v29143-tools');
+  attachPresetEditor(tools||editor);
+  if(tveProjectKeyframeSelectedElements().length>1)attachSync(editor,tools);else attachPreview(editor);
+  const card=tools||editor;
+  const rows=card.querySelector('[data-v143-preset-list]');if(rows){
+   rows.querySelectorAll('[data-v143-preset-row]').forEach(row=>{
+    if(row.querySelector('[data-v144-preset-edit]'))return;
+    const id=row.getAttribute('data-v143-preset-row'),del=row.querySelector('[data-v143-preset-delete]');if(del){const button=document.createElement('button');button.type='button';button.className='subtle-btn small';button.textContent='編集';button.setAttribute('data-v144-preset-edit',id);button.setAttribute('aria-label','選択クリップのモーションでプリセットを編集');del.insertAdjacentElement('beforebegin',button)}
+   });
+  }
+ }
+ // Ensure every newly rendered preset row also receives the overwrite editor action.
+ if(typeof tveV29143RenderPresetList==='function'){
+  const priorList=tveV29143RenderPresetList;
+  tveV29143RenderPresetList=function(card){priorList.apply(this,arguments);try{attach()}catch(error){console.warn('V2.9.145 preset UI attach:',error)}};
+ }
+ const priorRender=renderProjectKeyframePanel;
+ renderProjectKeyframePanel=function(){const result=priorRender.apply(this,arguments);try{attach()}catch(error){console.warn('V2.9.145 UI attach:',error)}return result};
+ const priorUI=window.TextVideoEditerProjectKeyframeUI||{};
+ window.TextVideoEditerProjectKeyframeUI=Object.freeze({...priorUI,version:'1.3.0',render:renderProjectKeyframePanel});
+ document.addEventListener('input',event=>{
+  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host||!event.target.matches('[data-v144-preview-frame]'))return;
+  const element=tveProjectKeyframeSelectedElements()[0],property=String(host.querySelector('#tveProjectKfProperty')?.value||tveProjectKeyframeUiState.property||'');if(!element||!property)return;
+  const frame=Math.max(0,Math.min(durationOf(element)-1,Math.trunc(Number(event.target.value)||0)));
+  tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(element.id),property,frame};
+  const frameInput=host.querySelector('#tveProjectKfFrame');if(frameInput)frameInput.value=String(frame);
+  const valueInput=host.querySelector('#tveProjectKfValue');if(valueInput){const v=readPath(K.applyToElement(element,frame,{durationFrames:durationOf(element)}),property);if(Number.isFinite(Number(v)))valueInput.value=String(v)}
+  updatePreview(host.querySelector('.tve-v144-preview'),element,property,frame);
+ });
+ document.addEventListener('change',event=>{
+  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
+  if(event.target.matches('#tveProjectKfProperty')){const e=tveProjectKeyframeSelectedElements()[0];if(e){tveProjectKeyframeUiState={...tveProjectKeyframeUiState,property:String(event.target.value)};const editor=host.querySelector('.tve-kf-editor');if(editor)attachPreview(editor)}}
+ });
+ document.addEventListener('click',event=>{
+  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
+  const edit=event.target.closest('[data-v144-preset-edit]');
+  if(edit){
+   try{const id=String(edit.getAttribute('data-v144-preset-edit')),item=tveProjectKeyframeSavedPresets().find(row=>row.id===id),source=tveProjectKeyframeSelectedElements()[0];if(!item)throw new Error('プリセットが見つかりません');if(!source)throw new Error('上書き元クリップを選択してください');const card=host.querySelector('.tve-v29143-tools')||host.querySelector('.tve-kf-editor');setPresetEditForm(card,item,source);card?.querySelector('[data-v144-preset-editor]')?.scrollIntoView?.({block:'nearest',behavior:'smooth'});}catch(error){toast('プリセットを編集できません：'+String(error?.message||error))}return;
+  }
+  if(event.target.closest('[data-v144-preset-cancel]')){presetEditState=null;const form=host.querySelector('[data-v144-preset-editor]');if(form)form.hidden=true;return;}
+  if(event.target.closest('[data-v144-preset-overwrite]')){
+   try{
+    if(!presetEditState)throw new Error('編集するプリセットが選択されていません');
+    const source=state.project?.elements?.find(item=>String(item.id)===presetEditState.sourceElementId);if(!source)throw new Error('上書き元クリップがプロジェクトにありません');
+    const form=host.querySelector('[data-v144-preset-editor]');const draft={name:form.querySelector('[data-v144-preset-name]').value,category:form.querySelector('[data-v144-preset-category]').value,tags:form.querySelector('[data-v144-preset-tags]').value,favorite:form.querySelector('[data-v144-preset-favorite]').checked};
+    const current=tveProjectKeyframeSavedPresets(),next=buildPresetOverwrite(current,presetEditState.id,source,draft);
+    if(commit('モーションプリセットを上書き保存',project=>{project.projectSettings=project.projectSettings||{};project.projectSettings.keyframeMotionPresets=next;})){presetEditState=null;toast('モーションプリセットを上書き保存しました');renderProjectKeyframePanel(selected());}
+   }catch(error){toast('プリセットを上書きできません：'+String(error?.message||error))}return;
+  }
+  if(event.target.closest('[data-v144-motion-sync]')){
+   try{
+    const elements=tveProjectKeyframeSelectedElements(),sourceId=String(host.querySelector('#tveV29144SyncSource')?.value||''),property=String(host.querySelector('#tveV29144SyncProperty')?.value||'');
+    const updates=buildSynchronizedContracts(elements,sourceId,property);
+    if(tveV29143CommitUpdates('複数クリップのモーション時刻を同期',updates)){toast(`${updates.length}件のクリップで${property}のキーフレーム時刻を同期しました`);renderProjectKeyframePanel(selected());}
+   }catch(error){toast('モーションを同期できません：'+String(error?.message||error))}return;
+  }
+ });
+ const diagnostics={
+  version:'2.9.145',buildSynchronizedContracts,buildPresetOverwrite,previewState,makeCurvePath,
+  selfTest(){
+   const checks=[],check=(name,fn)=>{try{checks.push({name,passed:fn()===true})}catch(error){checks.push({name,passed:false,error:String(error?.message||error)})}};
+   const mk=(id,duration,frames,values)=>({id,name:id,type:'video',timing:{timelineStart:0,duration:(duration-.5)/30},transform:{x:0,y:0,width:100,height:100,rotation:0,opacity:1},style:{},effects:{cutEdit:[]},animationContract:{version:1,channels:[{id:`${id}-x`,property:'transform.x',interpolation:'bezier',keyframes:frames.map((f,i)=>({id:`${id}-k${i}`,frame:f,value:values[i],interpolation:'bezier',easing:{x1:.2,y1:.1,x2:.8,y2:.9}}))}]}});
+   check('multi-clip sync maps source key phases proportionally',()=>{const a=mk('a',31,[0,15,30],[0,50,100]),b=mk('b',61,[0,30,60],[5,25,45]);const rows=buildSynchronizedContracts([a,b],'a','transform.x');return rows[1].contract.channels[0].keyframes.map(k=>k.frame).join(',')==='0,30,60'});
+   check('multi-clip sync samples and preserves each target current values',()=>{const a=mk('a',31,[0,15,30],[0,50,100]),b=mk('b',61,[0,60],[10,70]);const rows=buildSynchronizedContracts([a,b],'a','transform.x'),vals=rows[1].contract.channels[0].keyframes.map(k=>k.value);return vals[0]===10&&Math.abs(vals[1]-40)<1e-3&&vals[2]===70});
+   check('multi-clip sync leaves source documents immutable',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',61,[0,60],[10,70]),before=JSON.stringify([a,b]);buildSynchronizedContracts([a,b],'a','transform.x');return before===JSON.stringify([a,b])});
+   check('multi-clip sync rejects target frame collisions atomically',()=>{const a=mk('a',31,[0,1,30],[0,20,100]),b=mk('b',2,[0,1],[10,20]);try{buildSynchronizedContracts([a,b],'a','transform.x');return false}catch{return true}});
+   check('multi-clip sync rejects missing source channel',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',31,[0,30],[1,2]);try{buildSynchronizedContracts([a,b],'b','transform.y');return false}catch{return true}});
+   check('multi-clip sync rejects single-key source lane',()=>{const a=mk('a',31,[0],[1]),b=mk('b',31,[0,30],[1,2]);try{buildSynchronizedContracts([a,b],'a','transform.x');return false}catch{return true}});
+   check('multi-clip sync preserves unrelated animation channels',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',61,[0,60],[10,70]);b.animationContract.channels.push({id:'rotation',property:'transform.rotation',keyframes:[{frame:0,value:0},{frame:60,value:90}]});const rows=buildSynchronizedContracts([a,b],'a','transform.x');return rows[1].contract.channels.some(c=>c.property==='transform.rotation')});
+   check('multi-clip sync retains interpolation and Bezier easing metadata',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',61,[0,60],[1,2]),rows=buildSynchronizedContracts([a,b],'a','transform.x'),key=rows[1].contract.channels[0].keyframes[0];return key.interpolation==='bezier'&&key.easing.x1===.2&&key.easing.x2===.8});
+   check('preset overwrite keeps stable id and updates metadata/contract',()=>{const old=[{id:'keep-id',name:'Old',category:'custom',favorite:false,tags:[],animationContract:{version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:0}]}]}}],source=mk('src',31,[0,30],[3,9]),next=buildPresetOverwrite(old,'keep-id',source,{name:'New',category:'intro',favorite:true,tags:'soft, title'});return next[0].id==='keep-id'&&next[0].name==='New'&&next[0].category==='intro'&&next[0].favorite&&next[0].tags.join(',')==='soft,title'});
+   check('preset overwrite rejects duplicate names case-insensitively',()=>{const old=[{id:'a',name:'One'},{id:'b',name:'Two'}],source=mk('src',31,[0,30],[3,9]);try{buildPresetOverwrite(old,'a',source,{name:'two'});return false}catch{return true}});
+   check('preset overwrite keeps current preset slot usable at item limit',()=>{const old=Array.from({length:24},(_,i)=>({id:`p${i}`,name:`Preset ${i}`})),source=mk('src',31,[0,30],[3,9]);return buildPresetOverwrite(old,'p0',source,{name:'Rewritten'}).length===24});
+   check('preset overwrite enforces effect references',()=>{const source=mk('src',31,[0,30],[3,9]);source.effects.cutEdit=[];source.animationContract.channels.push({property:'effects.cutEdit[0].parameters.radius',keyframes:[{frame:0,value:0},{frame:30,value:12}]});try{buildPresetOverwrite([{id:'p',name:'P'}],'p',source,{name:'P'});return false}catch{return true}});
+   check('preset overwrite keeps source project and prior presets immutable',()=>{const old=[{id:'p',name:'P',category:'custom',animationContract:{version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}}],source=mk('src',31,[0,30],[3,9]),before=JSON.stringify([old,source]);buildPresetOverwrite(old,'p',source,{name:'P2'});return JSON.stringify([old,source])===before});
+   check('preview evaluation uses shared keyframe evaluator with absolute frame mapping',()=>{const a=mk('preview',31,[0,30],[0,100]);a.timing.timelineStart=2;const p=previewState(a,'transform.x',15);if(!(p.frame===15&&p.absoluteFrame===75&&Number.isFinite(p.value)&&Math.abs(p.value-50)<1e-3))throw new Error(JSON.stringify({frame:p.frame,absoluteFrame:p.absoluteFrame,value:p.value,duration:p.duration,rate:tveProjectKeyframeRate()}));return true});
+   check('preview curve path is deterministic and non-empty',()=>{const a=mk('curve',31,[0,30],[0,100]);const x=makeCurvePath(a,'transform.x'),y=makeCurvePath(a,'transform.x');return x.length>10&&x===y});
+   check('frame-plan parity matches direct transform and effect evaluation',()=>{const e=mk('parity',31,[0,30],[0,100]);e.frameTiming={startFrame:10,durationFrames:31};e.effects.cutEdit=[{type:'blur',parameters:{radius:0}}];e.animationContract.channels.push({id:'fx',property:'effects.cutEdit[0].parameters.radius',keyframes:[{frame:0,value:0},{frame:30,value:12}]});for(let f=10;f<=40;f++){const a=K.applyToElement(e,f-10,{durationFrames:31}),b=K.evaluateDocument({elements:[e]},f)[0];if(!b.active||a.transform.x!==b.transform.x||a.effects.cutEdit[0].parameters.radius!==b.effects.cutEdit[0].parameters.radius)return false;}return true});
+   check('frame-plan parity matches audio volume and pan evaluation',()=>{const e={id:'audio-parity',type:'audio',timing:{duration:31/30},frameTiming:{startFrame:0,durationFrames:31},transform:{},style:{volume:1,pan:0},effects:{},animationContract:{version:1,channels:[{id:'v',property:'style.volume',keyframes:[{frame:0,value:1},{frame:30,value:.2}]},{id:'p',property:'style.pan',keyframes:[{frame:0,value:-1},{frame:30,value:1}]}]}};for(let f=0;f<=30;f++){const a=K.applyToElement(e,f,{durationFrames:31}),b=K.evaluateDocument({elements:[e]},f)[0];if(!b.active||Math.abs(a.style.volume-b.style.volume)>1e-9||Math.abs(a.style.pan-b.style.pan)>1e-9)return false;}return true});
+   check('DB_VERSION remains 11',()=>typeof DB_VERSION==='number'&&DB_VERSION===11);
+   return {passed:checks.filter(row=>row.passed).length,total:checks.length,checks};
+  }
+ };
+ window.TextVideoEditerV29144Diagnostics=Object.freeze(diagnostics);
+ try{if(document.readyState!=='loading')attach();else document.addEventListener('DOMContentLoaded',attach,{once:true})}catch(error){console.warn('V2.9.145 initial attach skipped:',error)}
+})();
+
+};
+window.__tveScopedMotionInstallers.v29145=()=>{
+
+(()=>{
+ 'use strict';
+ if(window.__tveV29145Installed)return;window.__tveV29145Installed=true;
+ const K=window.TextVideoEditerKeyframeEngine;
+ if(!K) return;
+ const clone=value=>JSON.parse(JSON.stringify(value??null));
+ const allowedModes=new Set(['loop','pingpong','once']);
+ const state145={curvePaths:new Set(),folderFilter:'all',preview:null,drag:null,curveCache:new Map(),lastRender:0};
+ window.TextVideoEditerV29145State=state145;
+ const maxCurveCache=64,maxVisibleMarkers=240,maxChannels=6;
+ const pathCacheKey=(element,property)=>{
+  const ch=element?.animationContract?.channels?.find(row=>row.property===property);if(!ch)return `${element?.id}|${property}|none`;
+  const frames=ch.keyframes||[],sig=frames.map(k=>`${k.frame}:${Number(k.value).toPrecision(9)}:${k.interpolation||''}`).join(';');
+  return `${element.id}|${property}|${tveProjectKeyframeDuration(element)}|${sig}`;
+ };
+ function cacheGet(key){if(!state145.curveCache.has(key))return null;const value=state145.curveCache.get(key);state145.curveCache.delete(key);state145.curveCache.set(key,value);return value;}
+ function cacheSet(key,value){state145.curveCache.set(key,value);while(state145.curveCache.size>maxCurveCache)state145.curveCache.delete(state145.curveCache.keys().next().value);}
+ function readPath(obj,path){return typeof tveProjectKeyframeReadPath==='function'?tveProjectKeyframeReadPath(obj,path):String(path).split('.').reduce((v,k)=>v?.[k],obj);}
+ function duration(element){return Math.max(1,Number(tveProjectKeyframeDuration(element))||1);}
+ function safeFolderPath(value){
+  const raw=String(value||'').trim().replace(/\\/g,'/');if(!raw)return '';
+  const parts=raw.split('/').map(x=>x.trim());
+  if(parts.length>3||parts.some(x=>!x||x==='.'||x==='..'||x.length>24||/[\u0000-\u001f\u007f]/.test(x)))throw new TypeError('フォルダー名は1〜24文字、階層は3段までです');
+  return parts.join('/');
+ }
+ function folderAncestors(path){const parts=safeFolderPath(path).split('/').filter(Boolean),out=[];for(let i=1;i<=parts.length;i++)out.push(parts.slice(0,i).join('/'));return out;}
+ function getFolders(project=state.project){
+  const raw=Array.isArray(project?.projectSettings?.keyframePresetFolders)?project.projectSettings.keyframePresetFolders:[];
+  const set=new Set();for(const path of raw){try{for(const ancestor of folderAncestors(path))set.add(ancestor)}catch{}}
+  const presets=Array.isArray(project?.projectSettings?.keyframeMotionPresets)?project.projectSettings.keyframeMotionPresets:[];
+  for(const item of presets){try{for(const ancestor of folderAncestors(item?.folderPath))set.add(ancestor)}catch{}}
+  return [...set].sort((a,b)=>a.localeCompare(b,'ja'));
+ }
+ // Extend the existing sanitized preset reader without allowing folder metadata to bypass its contract checks.
+ const priorSaved=tveProjectKeyframeSavedPresets;
+ if(typeof priorSaved==='function'){
+  tveProjectKeyframeSavedPresets=function(project=state.project){
+   const safe=priorSaved(project),raw=Array.isArray(project?.projectSettings?.keyframeMotionPresets)?project.projectSettings.keyframeMotionPresets:[],byId=new Map(raw.map(row=>[String(row?.id||''),row]));
+   return safe.map(item=>{let folderPath='';try{folderPath=safeFolderPath(byId.get(String(item.id))?.folderPath||'')}catch{}return {...item,folderPath};});
+  };
+ }
+ function commitFolderMutation(label,mutator){
+  return commit(label,project=>{project.projectSettings=project.projectSettings||{};mutator(project.projectSettings,project);});
+ }
+ function folderTreeMarkup(paths,active){
+  const all=['all',...paths];return all.map(path=>path==='all'?`<span class="tve-v145-folder-chip"><button type="button" class="subtle-btn small" data-v145-folder-filter="all" aria-pressed="${active==='all'}">すべて</button></span>`:`<span class="tve-v145-folder-chip"><button type="button" class="subtle-btn small" data-v145-folder-filter="${escapeAttr(path)}" aria-pressed="${active===path}">${escapeHtml(path)}</button><button type="button" class="subtle-btn small" data-v145-delete-folder="${escapeAttr(path)}" title="空のフォルダーを削除" aria-label="${escapeAttr(path)} を削除">×</button></span>`).join('');
+ }
+ function renderFolderManager(editor){
+  const host=editor.querySelector('.tve-v145-folder-manager');if(!host)return;
+  const presets=tveProjectKeyframeSavedPresets(),folders=getFolders(),rows=presets.filter(item=>state145.folderFilter==='all'||item.folderPath===state145.folderFilter||item.folderPath.startsWith(state145.folderFilter+'/'));
+  const folderOptions=['',...folders].map(path=>`<option value="${escapeAttr(path)}">${path?escapeHtml(path):'未分類'}</option>`).join('');
+  host.querySelector('[data-v145-folder-tree]').innerHTML=folderTreeMarkup(folders,state145.folderFilter);
+  host.querySelector('[data-v145-folder-rows]').innerHTML=rows.map(item=>`<div class="tve-v145-folder-row" data-v145-folder-row="${escapeAttr(item.id)}"><strong title="${escapeAttr(item.name)}">${escapeHtml(item.name)}</strong><select aria-label="${escapeAttr(item.name)} のフォルダー" data-v145-preset-folder="${escapeAttr(item.id)}">${folderOptions.replace(`value="${escapeAttr(item.folderPath||'')}"`,`value="${escapeAttr(item.folderPath||'')}" selected`)}</select><button type="button" class="subtle-btn small" data-v145-move-preset="${escapeAttr(item.id)}">移動</button></div>`).join('')||'<div class="tve-v145-folder-note">このフォルダーにプリセットはありません。</div>';
+ }
+ function ensureFolderManager(editor){
+  let host=editor.querySelector('.tve-v145-folder-manager');if(host)return host;
+  host=document.createElement('section');host.className='tve-kf-card tve-v145-folder-manager';
+  host.innerHTML=`<div class="tve-v145-suite-head"><strong>モーションプリセット・フォルダー</strong><span class="help">プロジェクト内で整理</span></div><div class="tve-v145-folder-create"><div class="field"><label>新しいフォルダー（階層は / 区切り・最大3段）</label><input type="text" maxlength="80" data-v145-folder-name placeholder="例：タイトル / オープニング"></div><button type="button" class="primary-btn small" data-v145-add-folder>フォルダー作成</button></div><div class="tve-v145-folder-tree" data-v145-folder-tree></div><div class="tve-v145-folder-rows" data-v145-folder-rows></div><div class="tve-v145-folder-actions"><button type="button" class="subtle-btn small" data-v145-folder-export>フォルダー付きJSONを書き出し</button><label class="subtle-btn small" style="display:inline-flex;align-items:center;gap:5px">JSONを読み込む<input type="file" accept="application/json,.json" data-v145-folder-import hidden></label></div><div class="tve-v145-folder-note">フォルダーとプリセットの分類はプロジェクト設定に保存します。JSON読込は既存プリセットへ追加し、重複名・不正パス・不正キーを拒否します。</div>`;
+  const tools=editor.querySelector('.tve-v29143-tools'),preview=editor.querySelector('.tve-v145-motion-suite')||editor.querySelector('.tve-v144-preview');
+  if(preview)preview.insertAdjacentElement('afterend',host);else if(tools)tools.insertAdjacentElement('afterend',host);else editor.append(host);
+  return host;
+ }
+ function normalizePortableContract(raw){
+  if(!raw||typeof raw!=='object'||!Array.isArray(raw.channels)||raw.channels.length<1||raw.channels.length>32)throw new TypeError('プリセットのチャンネル数が不正です');
+  const allowed=/^(transform\.(x|y|width|height|rotation|opacity)|style\.(fontSize|volume|pan)|effects\.cutEdit\[\d{1,3}\]\.parameters\.[A-Za-z][A-Za-z0-9_-]{0,63})$/;
+  const contract=K.normalizeContract(raw);let count=0;
+  for(const channel of contract.channels){if(!allowed.test(String(channel.property||'')))throw new TypeError(`許可されていないチャンネルです：${channel.property}`);count+=channel.keyframes.length;if(!Array.isArray(channel.keyframes)||channel.keyframes.length<1)throw new TypeError('キーフレームがありません');}
+  if(count>500)throw new RangeError('プリセットのキー数は500件までです');
+  const checked=K.validateContract(contract,{durationFrames:180000});if(!checked.valid)throw new TypeError(checked.errors.join(' / '));return checked.contract;
+ }
+ function exportFolderBundle(){
+  const presets=tveProjectKeyframeSavedPresets(),folders=getFolders();
+  if(!presets.length)throw new Error('書き出すプリセットがありません');
+  const payload={schema:'TextVideoEditer.MotionPresetBundle',version:2,application:'TextVideoEditer',applicationVersion:'2.9.148',exportedAt:new Date().toISOString(),folders,presets:presets.map(item=>({name:item.name,sourceType:item.sourceType,category:item.category,favorite:item.favorite,tags:item.tags,folderPath:item.folderPath||'',animationContract:item.animationContract,effectRequirements:item.effectRequirements||[]}))};
+  const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='TextVideoEditer_MotionPresets_V2.9.148.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);return payload;
+ }
+ async function importFolderBundle(file){
+  if(!file)throw new Error('JSONファイルを選択してください');if(file.size>262144)throw new RangeError('JSONは256KBまでです');
+  const raw=JSON.parse(await file.text());if(!raw||raw.schema!=='TextVideoEditer.MotionPresetBundle'||raw.version!==2||!Array.isArray(raw.presets)||raw.presets.length>24||(raw.folders!==undefined&&!Array.isArray(raw.folders)))throw new TypeError('V2モーションプリセットJSONではありません');
+  const existing=tveProjectKeyframeSavedPresets(),names=new Set(existing.map(item=>item.name.toLocaleLowerCase())),incoming=[];
+  const folders=new Set(getFolders());for(const item of raw.folders||[]){for(const p of folderAncestors(item))folders.add(p)}if(folders.size>80)throw new RangeError('フォルダーは80件までです');
+  for(const item of raw.presets){
+   const name=String(item?.name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)throw new TypeError('プリセット名がありません');if(names.has(name.toLocaleLowerCase()))throw new Error(`同名のプリセットがあります：${name}`);names.add(name.toLocaleLowerCase());
+   const folderPath=safeFolderPath(item.folderPath||'');for(const p of folderAncestors(folderPath))folders.add(p);
+   const contract=normalizePortableContract(item.animationContract);
+   const effectRequirements=Array.isArray(item.effectRequirements)?item.effectRequirements.slice(0,32).map(row=>{if(!row||!/^effects\.cutEdit\[\d{1,3}\]\.parameters\.[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(String(row.path||'')))throw new TypeError('エフェクト要件が不正です');return {path:String(row.path),effectType:String(row.effectType||'').slice(0,40)}}):[];
+   incoming.push({id:uid('motion-preset'),name,sourceType:String(item.sourceType||'any').slice(0,20),category:['intro','outro','loop','title','audio','custom'].includes(item.category)?item.category:'custom',favorite:item.favorite===true,tags:[...new Set((Array.isArray(item.tags)?item.tags:[]).map(x=>String(x).trim().slice(0,24)).filter(Boolean))].slice(0,8),folderPath,effectRequirements,animationContract:contract});
+  }
+  if(existing.length+incoming.length>24)throw new RangeError('読み込み後のプリセットは24件を超えます');
+  const ok=commitFolderMutation('モーションプリセットとフォルダーを読み込み',(settings)=>{settings.keyframeMotionPresets=[...(settings.keyframeMotionPresets||[]),...incoming];settings.keyframePresetFolders=[...folders].sort((a,b)=>a.localeCompare(b,'ja'));});
+  if(!ok)throw new Error('プロジェクトへの保存に失敗しました');return incoming.length;
+ }
+ function ensureCurveCard(editor){
+  let card=editor.querySelector('.tve-v145-motion-suite');if(card)return card;
+  card=document.createElement('section');card.className='tve-kf-card tve-v145-motion-suite';
+  card.innerHTML=`<div class="tve-v145-suite-head"><strong>マルチチャンネル・カーブエディター</strong><span class="help">キーを直接ドラッグ編集</span></div><div class="tve-v145-channel-picks" data-v145-channel-picks></div><div class="tve-v145-lanes" data-v145-lanes></div><div class="tve-v145-transport"><select data-v145-preview-mode aria-label="プレビュー再生モード"><option value="loop">ループ</option><option value="pingpong">往復</option><option value="once">1回再生</option></select><button type="button" class="primary-btn small" data-v145-preview-play>▶ モーション再生</button><span class="help" data-v145-play-status>停止中</span></div><p class="help">キーをドラッグするとフレーム位置と値を同時に編集します。複数キーを選択してからドラッグすると、間隔と値の相対差を維持して移動します。プレビュー再生はプロジェクトの再生位置・保存データを変更しません。</p>`;
+  const preview=editor.querySelector('.tve-v144-preview'),tools=editor.querySelector('.tve-v29143-tools');if(preview)preview.insertAdjacentElement('afterend',card);else if(tools)tools.insertAdjacentElement('afterend',card);else editor.append(card);return card;
+ }
+ function curveData(element,property){
+  const key=pathCacheKey(element,property),cached=cacheGet(key);if(cached)return cached;
+  const durationFrames=duration(element),channel=element.animationContract?.channels?.find(row=>row.property===property);if(!channel||!channel.keyframes?.length)return null;
+  const keys=[...channel.keyframes].sort((a,b)=>a.frame-b.frame),values=keys.map(k=>Number(k.value)).filter(Number.isFinite);if(!values.length)return null;
+  let min=Math.min(...values),max=Math.max(...values);if(Math.abs(max-min)<1e-9){min-=1;max+=1;}else{const pad=(max-min)*.08;min-=pad;max+=pad;}
+  const width=600,height=72,padX=8,padY=7,innerW=width-padX*2,innerH=height-padY*2;
+  const totalKeys=(element.animationContract?.channels||[]).reduce((n,c)=>n+(c.keyframes?.length||0),0),sampleCount=Math.min(120,Math.max(24,Math.ceil(durationFrames/(totalKeys>1000?60:20))));
+  const points=[];for(let i=0;i<=sampleCount;i++){const frame=Math.round(i/ sampleCount*(durationFrames-1));const result=K.applyToElement(element,frame,{durationFrames});const value=Number(readPath(result,property));if(Number.isFinite(value)){const x=padX+(frame/Math.max(1,durationFrames-1))*innerW,y=padY+(1-(value-min)/(max-min))*innerH;points.push({frame,value,x,y});}}
+  const path=points.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
+  const stride=keys.length>maxVisibleMarkers?Math.ceil(keys.length/maxVisibleMarkers):1,markers=keys.filter((k,i)=>i===0||i===keys.length-1||i%stride===0).map(k=>({frame:k.frame,value:k.value,x:padX+(k.frame/Math.max(1,durationFrames-1))*innerW,y:padY+(1-(Number(k.value)-min)/(max-min))*innerH}));
+  const result={path,min,max,width,height,durationFrames,markers,keyCount:keys.length,hiddenMarkers:Math.max(0,keys.length-markers.length)};cacheSet(key,result);return result;
+ }
+ function currentCurvePaths(element){
+  const allowed=new Set(tveProjectKeyframeProps(element).map(spec=>spec.path)),channels=(element.animationContract?.channels||[]).filter(ch=>allowed.has(ch.property)&&ch.keyframes?.length);
+  if(!state145.curvePaths.size)channels.slice(0,Math.min(3,maxChannels)).forEach(ch=>state145.curvePaths.add(ch.property));
+  for(const path of [...state145.curvePaths])if(!channels.some(ch=>ch.property===path))state145.curvePaths.delete(path);
+  return channels;
+ }
+ function renderCurves(card,element){
+  const channels=currentCurvePaths(element),picks=card.querySelector('[data-v145-channel-picks]'),lanes=card.querySelector('[data-v145-lanes]');
+  picks.innerHTML=channels.map(ch=>{const spec=tveProjectKeyframeProps(element).find(s=>s.path===ch.property);return `<label class="tve-v145-channel-pick"><input type="checkbox" data-v145-curve-path="${escapeAttr(ch.property)}" ${state145.curvePaths.has(ch.property)?'checked':''}><span>${escapeHtml(spec?.label||ch.property)}</span><small>${ch.keyframes.length}</small></label>`}).join('')||'<span class="help">表示できるキーフレームチャンネルがありません。</span>';
+  const active=channels.filter(ch=>state145.curvePaths.has(ch.property)).slice(0,maxChannels);
+  lanes.innerHTML=active.map(channel=>{
+   const spec=tveProjectKeyframeProps(element).find(s=>s.path===channel.property),data=curveData(element,channel.property);if(!data)return '';
+   const marks=data.markers.map(marker=>`<circle class="key-point ${(tveProjectKeyframeUiState.selectedFrames||[]).includes(marker.frame)&&tveProjectKeyframeUiState.property===channel.property?'is-selected':''}" cx="${marker.x.toFixed(2)}" cy="${marker.y.toFixed(2)}" r="4.5" tabindex="0" role="slider" aria-label="${escapeAttr(spec?.label||channel.property)} ${marker.frame}フレーム" data-v145-key-point data-property="${escapeAttr(channel.property)}" data-frame="${marker.frame}" data-value="${marker.value}"/>`).join('');
+   return `<div class="tve-v145-lane"><div class="tve-v145-lane-head"><strong>${escapeHtml(spec?.label||channel.property)}</strong><span class="help">${data.keyCount} keys${data.hiddenMarkers?` · 表示 ${data.markers.length}点` : ''}</span></div><svg viewBox="0 0 ${data.width} ${data.height}" data-v145-curve data-property="${escapeAttr(channel.property)}" data-min="${data.min}" data-max="${data.max}" data-duration="${data.durationFrames}" aria-label="${escapeAttr(spec?.label||channel.property)} のカーブ"><path class="axis" d="M8 7V65H592"/><path class="curve" d="${data.path}"/>${marks}</svg></div>`;
+  }).join('')||'<div class="help">上のチャンネルを選択するとカーブを表示します。</div>';
+ }
+ function attachEditor(){
+  const host=document.getElementById('timelineExtensionKeyframesContent'),editor=host?.querySelector('.tve-kf-editor');if(!editor)return;
+  const selected=typeof tveProjectKeyframeSelectedElements==='function'?tveProjectKeyframeSelectedElements():[];
+  if(state145.preview&&(!selected.length||state145.preview.elementId!==String(selected[0]?.id||'')))stopPreview();
+  const manager=ensureFolderManager(editor);renderFolderManager(editor);
+  if(selected.length===1){const card=ensureCurveCard(editor);renderCurves(card,selected[0]);attachTransport(card,selected[0]);}
+  else{const card=editor.querySelector('.tve-v145-motion-suite');if(card)card.remove();stopPreview();}
+  applyPresetFolderFilter(editor);
+ }
+ function applyPresetFolderFilter(editor){
+  const tools=editor.querySelector('.tve-v29143-tools'),filter=state145.folderFilter;if(!tools)return;
+  tools.querySelectorAll('[data-v143-preset-row]').forEach(row=>{const id=row.getAttribute('data-v143-preset-row'),item=tveProjectKeyframeSavedPresets().find(p=>p.id===id);row.hidden=filter!=='all'&&!(item?.folderPath===filter||String(item?.folderPath||'').startsWith(filter+'/'));});
+ }
+ function attachTransport(card,element){
+  let controls=card.querySelector('.tve-v145-transport');if(!controls)return;
+  controls.dataset.elementId=String(element.id);
+  if(state145.preview&&state145.preview.elementId===String(element.id)){const btn=controls.querySelector('[data-v145-preview-play]'),status=controls.querySelector('[data-v145-play-status]');if(btn)btn.textContent='■ 停止';if(status)status.textContent=state145.preview.mode==='pingpong'?'往復再生中':state145.preview.mode==='loop'?'ループ再生中':'1回再生中';}
+ }
+ function stopPreview(){if(state145.preview?.raf)cancelAnimationFrame(state145.preview.raf);state145.preview=null;document.querySelectorAll('[data-v145-preview-play]').forEach(btn=>btn.textContent='▶ モーション再生');document.querySelectorAll('[data-v145-play-status]').forEach(node=>node.textContent='停止中');}
+ function startPreview(card,element){
+  stopPreview();const range=document.querySelector('[data-v144-preview-frame]'),durationFrames=duration(element),rate=tveProjectKeyframeRate(),fps=Math.max(1,Number(rate.numerator)/Math.max(1,Number(rate.denominator))),mode=card.querySelector('[data-v145-preview-mode]')?.value||'loop';if(!allowedModes.has(mode))throw new TypeError('再生方式が不正です');
+  const preview={elementId:String(element.id),mode,duration:durationFrames,fps,frame:Math.max(0,Math.min(durationFrames-1,Number(range?.value)||0)),direction:1,lastTime:0,raf:0,card};state145.preview=preview;
+  const btn=card.querySelector('[data-v145-preview-play]'),status=card.querySelector('[data-v145-play-status]');btn.textContent='■ 停止';status.textContent=mode==='pingpong'?'往復再生中':mode==='loop'?'ループ再生中':'1回再生中';
+  const tick=now=>{if(state145.preview!==preview)return;if(!preview.lastTime)preview.lastTime=now;const dt=Math.min(.1,Math.max(0,(now-preview.lastTime)/1000));preview.lastTime=now;preview.frame+=dt*preview.fps*preview.direction;
+   if(mode==='loop'){if(preview.frame>=durationFrames)preview.frame%=durationFrames;}
+   else if(mode==='pingpong'){while(preview.frame>=durationFrames||preview.frame<0){if(preview.frame>=durationFrames){preview.frame=2*(durationFrames-1)-preview.frame;preview.direction=-1;}else{preview.frame=-preview.frame;preview.direction=1;}}}
+   else if(preview.frame>=durationFrames-1){preview.frame=durationFrames-1;const slider=document.querySelector('[data-v144-preview-frame]');if(slider){slider.value=String(Math.round(preview.frame));slider.dispatchEvent(new Event('input',{bubbles:true}));}stopPreview();return;}
+   const frame=Math.max(0,Math.min(durationFrames-1,Math.round(preview.frame)));if(frame!==preview.lastDrawn){preview.lastDrawn=frame;const slider=document.querySelector('[data-v144-preview-frame]');if(slider){slider.value=String(frame);slider.dispatchEvent(new Event('input',{bubbles:true}));}}
+   preview.raf=requestAnimationFrame(tick);
+  };preview.raf=requestAnimationFrame(tick);
+ }
+ function buildCurveDragContract(element,property,selectedFrames,clickedFrame,targetFrame,targetValue){
+  const K=window.TextVideoEditerKeyframeEngine,contract=clone(element.animationContract||{version:1,channels:[]}),channel=contract.channels.find(ch=>ch.property===property);if(!channel)throw new Error('対象カーブがありません');
+  const selected=new Set((selectedFrames||[]).map(Number).filter(Number.isSafeInteger));const moving=selected.has(clickedFrame)?selected:new Set([clickedFrame]);if(!channel.keyframes.some(k=>k.frame===clickedFrame))throw new Error('キーフレームが見つかりません');
+  const deltaFrame=targetFrame-clickedFrame,clicked=channel.keyframes.find(k=>k.frame===clickedFrame),deltaValue=Number(targetValue)-Number(clicked.value);if(!Number.isFinite(deltaValue))throw new TypeError('値が不正です');
+  const movingRows=channel.keyframes.filter(k=>moving.has(k.frame));if(movingRows.length!==moving.size)throw new Error('選択キーの一部が見つかりません');
+  const map=new Map(movingRows.map(k=>[k.frame,k.frame+deltaFrame])),occupied=new Set(channel.keyframes.filter(k=>!moving.has(k.frame)).map(k=>k.frame)),targets=[...map.values()];
+  if(targets.some(frame=>!Number.isSafeInteger(frame)||frame<0||frame>=duration(element)))throw new RangeError('移動先がクリップ範囲外です');if(new Set(targets).size!==targets.length||targets.some(frame=>occupied.has(frame)))throw new Error('移動先に既存キーがあります');
+  const spec=tveProjectKeyframeProps(element).find(s=>s.path===property);if(!spec)throw new Error('編集可能なチャンネルではありません');
+  for(const key of movingRows){const nextValue=Number(key.value)+deltaValue;if(!Number.isFinite(nextValue)||nextValue<spec.min||nextValue>spec.max)throw new RangeError(`${spec.label} の値が編集範囲外です`);key.frame=map.get(key.frame);key.value=nextValue;}
+  channel.keyframes.sort((a,b)=>a.frame-b.frame);const checked=K.validateContract(contract,{durationFrames:duration(element)});if(!checked.valid)throw new Error(checked.errors.join(' / '));return {contract:checked.contract,frames:targets.sort((a,b)=>a-b)};
+ }
+ function pointerDown(event){
+  const point=event.target.closest?.('[data-v145-key-point]');if(!point)return;const host=point.closest('#timelineExtensionKeyframesContent');if(!host)return;
+  const element=tveProjectKeyframeSelectedElements()[0];if(!element||String(element.id)!==String(state.project?.elements?.find(e=>String(e.id)===String(element.id))?.id))return;
+  const frame=Number(point.dataset.frame),property=String(point.dataset.property),svg=point.closest('svg'),rect=svg.getBoundingClientRect(),range=Number(svg.dataset.duration)||duration(element),min=Number(svg.dataset.min),max=Number(svg.dataset.max);
+  if(!rect.width||!rect.height)return;
+  let selected=tveProjectKeyframeUiState.property===property?[...(tveProjectKeyframeUiState.selectedFrames||[])]:[];if(event.shiftKey){selected=selected.includes(frame)?selected.filter(value=>value!==frame):[...selected,frame].sort((a,b)=>a-b);}else if(!selected.includes(frame)){selected=[frame];}tveProjectKeyframeSetSelectedFrames(selected);tveProjectKeyframeUiState={...tveProjectKeyframeUiState,property};
+  state145.drag={pointerId:event.pointerId,elementId:String(element.id),property,frame,value:Number(point.dataset.value),selectedFrames:selected,svg,rect,min,max,startX:event.clientX,startY:event.clientY,moved:false,point};
+  try{point.setPointerCapture(event.pointerId)}catch{}event.preventDefault();
+ }
+ function pointerMove(event){
+  const drag=state145.drag;if(!drag||drag.pointerId!==event.pointerId)return;const x=(event.clientX-drag.rect.left)/drag.rect.width*600,y=(event.clientY-drag.rect.top)/drag.rect.height*72;drag.targetFrame=Math.round(Math.max(0,Math.min(1,(x-8)/584))*(duration(getElement(drag.elementId))-1));const ratio=1-Math.max(0,Math.min(1,(y-7)/58));drag.targetValue=drag.min+ratio*(drag.max-drag.min);try{drag.point.setAttribute('cx',String(8+Math.max(0,Math.min(1,(x-8)/584))*584));drag.point.setAttribute('cy',String(7+(1-ratio)*58));}catch{}drag.moved=Math.abs(event.clientX-drag.startX)+Math.abs(event.clientY-drag.startY)>2;
+ }
+ function pointerUp(event){
+  const drag=state145.drag;if(!drag||drag.pointerId!==event.pointerId)return;state145.drag=null;if(!drag.moved)return;
+  try{const element=getElement(drag.elementId);if(!element)throw new Error('対象クリップが見つかりません');const built=buildCurveDragContract(element,drag.property,drag.selectedFrames,drag.frame,drag.targetFrame,drag.targetValue);if(tveCommitProjectKeyframe(element.id,built.contract,built.frames.length>1?'複数キーをカーブ編集':'カーブ上でキーを編集')){tveProjectKeyframeSetSelectedFrames(built.frames);tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(element.id),property:drag.property,frame:drag.targetFrame};toast('カーブ上のキーフレームを更新しました');renderProjectKeyframePanel(selected());}}
+  catch(error){toast('カーブを編集できません：'+String(error?.message||error));renderProjectKeyframePanel(selected());}
+ }
+ function moveFolder(presetId,path){const safe=safeFolderPath(path),raw=clone(state.project?.projectSettings?.keyframeMotionPresets||[]),target=raw.find(item=>String(item.id)===String(presetId));if(!target)throw new Error('プリセットが見つかりません');target.folderPath=safe;const folders=new Set(getFolders());for(const p of folderAncestors(safe))folders.add(p);const ok=commitFolderMutation('モーションプリセットをフォルダーへ移動',settings=>{settings.keyframeMotionPresets=raw;settings.keyframePresetFolders=[...folders].sort((a,b)=>a.localeCompare(b,'ja'));});if(!ok)throw new Error('フォルダー移動を保存できません');}
+ function addFolder(path){const safe=safeFolderPath(path);if(!safe)throw new Error('フォルダー名を入力してください');const folders=new Set(getFolders());for(const p of folderAncestors(safe))folders.add(p);if(folders.size>80)throw new RangeError('フォルダーは80件までです');const ok=commitFolderMutation('モーションプリセットフォルダーを作成',settings=>{settings.keyframePresetFolders=[...folders].sort((a,b)=>a.localeCompare(b,'ja'));});if(!ok)throw new Error('フォルダーを保存できません');}
+ function deleteFolder(path){const safe=safeFolderPath(path);if(!safe)throw new Error('フォルダーが指定されていません');const presets=tveProjectKeyframeSavedPresets();if(presets.some(item=>item.folderPath===safe||String(item.folderPath||'').startsWith(safe+'/')))throw new Error('プリセットまたは子フォルダーがあるため削除できません');const folders=getFolders().filter(item=>item!==safe);if(folders.length===getFolders().length)throw new Error('フォルダーが見つかりません');const ok=commitFolderMutation('空のモーションフォルダーを削除',settings=>{settings.keyframePresetFolders=folders;});if(!ok)throw new Error('フォルダーを削除できません');if(state145.folderFilter===safe)state145.folderFilter='all';}
+ function loopFrame(frame,durationFrames,mode,direction=1){
+  if(!Number.isFinite(frame)||!Number.isSafeInteger(durationFrames)||durationFrames<1)throw new TypeError('再生フレームまたは尺が不正です');
+  if(mode==='loop')return {frame:((frame%durationFrames)+durationFrames)%durationFrames,direction};
+  if(mode==='once')return {frame:Math.max(0,Math.min(durationFrames-1,frame)),direction,done:frame>=durationFrames-1};
+  if(mode!=='pingpong')throw new TypeError('再生モードが不正です');if(durationFrames===1)return {frame:0,direction:1};let f=frame,dir=direction;while(f>durationFrames-1||f<0){if(f>durationFrames-1){f=2*(durationFrames-1)-f;dir=-1;}else{f=-f;dir=1;}}return {frame:f,direction:dir};
+ }
+ document.addEventListener('pointerdown',pointerDown,true);window.addEventListener('pointermove',pointerMove,true);window.addEventListener('pointerup',pointerUp,true);window.addEventListener('pointercancel',()=>{state145.drag=null},true);
+ document.addEventListener('click',event=>{
+  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
+  const play=event.target.closest('[data-v145-preview-play]');if(play){const card=play.closest('.tve-v145-motion-suite'),element=tveProjectKeyframeSelectedElements()[0];if(state145.preview)stopPreview();else if(element)startPreview(card,element);return;}
+  if(event.target.closest('[data-v145-add-folder]')){try{const input=host.querySelector('[data-v145-folder-name]');addFolder(input?.value||'');input.value='';attachEditor();toast('フォルダーを作成しました')}catch(error){toast(String(error?.message||error))}return;}
+  const filter=event.target.closest('[data-v145-folder-filter]');if(filter){state145.folderFilter=String(filter.dataset.v145FolderFilter||'all');attachEditor();return;}
+  const removeFolder=event.target.closest('[data-v145-delete-folder]');if(removeFolder){try{deleteFolder(removeFolder.dataset.v145DeleteFolder);attachEditor();toast('空のフォルダーを削除しました')}catch(error){toast(String(error?.message||error))}return;}
+  const move=event.target.closest('[data-v145-move-preset]');if(move){try{const id=String(move.dataset.v145MovePreset),path=host.querySelector(`[data-v145-preset-folder="${CSS.escape(id)}"]`)?.value||'';moveFolder(id,path);attachEditor();toast('プリセットを移動しました')}catch(error){toast(String(error?.message||error))}return;}
+  if(event.target.closest('[data-v145-folder-export]')){try{const bundle=exportFolderBundle();toast(`${bundle.presets.length}件のプリセットを書き出しました`)}catch(error){toast(String(error?.message||error))}return;}
+ });
+ document.addEventListener('change',async event=>{
+  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
+  const pick=event.target.closest('[data-v145-curve-path]');if(pick){const path=String(pick.dataset.v145CurvePath);if(pick.checked){if(state145.curvePaths.size>=maxChannels){pick.checked=false;toast(`同時表示は${maxChannels}チャンネルまでです`);return;}state145.curvePaths.add(path);}else state145.curvePaths.delete(path);const editor=host.querySelector('.tve-kf-editor');const element=tveProjectKeyframeSelectedElements()[0];if(editor&&element)renderCurves(ensureCurveCard(editor),element);return;}
+  const file=event.target.closest('[data-v145-folder-import]');if(file){try{const count=await importFolderBundle(file.files?.[0]);toast(`${count}件のプリセットを読み込みました`);attachEditor()}catch(error){toast('JSONを読み込めません：'+String(error?.message||error))}finally{file.value=''}return;}
+  if(event.target.matches('[data-v145-preview-mode]')&&state145.preview){state145.preview.mode=event.target.value;}
+ });
+ // Re-render the new tools whenever the existing project keyframe panel is refreshed.
+ const priorRender=renderProjectKeyframePanel;
+ renderProjectKeyframePanel=function(){const result=priorRender.apply(this,arguments);try{attachEditor()}catch(error){console.warn('V2.9.145 motion UI attach:',error)}return result;};
+ const priorPresetList=window.tveV29143RenderPresetList;
+ if(typeof priorPresetList==='function')window.tveV29143RenderPresetList=function(){const result=priorPresetList.apply(this,arguments);try{const editor=document.querySelector('#timelineExtensionKeyframesContent .tve-kf-editor');if(editor)applyPresetFolderFilter(editor)}catch{}return result;};
+ const previousUI=window.TextVideoEditerProjectKeyframeUI||{};
+ window.TextVideoEditerProjectKeyframeUI=Object.freeze({...previousUI,version:'1.5.0',render:renderProjectKeyframePanel});
+ const diagnostics={version:'2.9.145',loopFrame,validateFolderPath:safeFolderPath,folderAncestors,buildCurveDragContract,normalizePortableContract,curveCache:state145.curveCache,
+  selfTest(){
+   const checks=[],check=(name,fn)=>{try{checks.push({name,passed:fn()===true})}catch(error){checks.push({name,passed:false,error:String(error?.message||error)})}};
+   const mk=(id,frames=[0,10,20])=>({id,type:'video',timing:{duration:1},transform:{x:0,y:0,opacity:1},style:{volume:1,pan:0,fontSize:24},effects:{cutEdit:[]},animationContract:{version:1,channels:[{id:'x',property:'transform.x',keyframes:frames.map((frame,i)=>({frame,value:i*10,interpolation:'linear'}))},{id:'y',property:'transform.y',keyframes:frames.map((frame,i)=>({frame,value:i*20,interpolation:'bezier',easing:{x1:.2,y1:.1,x2:.8,y2:.9}}))}]}});
+   check('loop playback wraps at duration',()=>loopFrame(21,21,'loop').frame===0&&loopFrame(-1,21,'loop').frame===20);
+   check('ping-pong reflects at both boundaries',()=>{const a=loopFrame(22,21,'pingpong',1),b=loopFrame(-2,21,'pingpong',-1);return a.frame===18&&a.direction===-1&&b.frame===2&&b.direction===1});
+   check('once playback clamps and completes',()=>{const a=loopFrame(30,21,'once');return a.frame===20&&a.done===true});
+   check('one-frame ping-pong remains stable',()=>loopFrame(999,1,'pingpong').frame===0);
+   check('nested folder paths normalize',()=>safeFolderPath(' タイトル / オープニング ')==='タイトル/オープニング');
+   check('folder path rejects traversal and excessive nesting',()=>{let a=false,b=false;try{safeFolderPath('../x')}catch{a=true}try{safeFolderPath('a/b/c/d')}catch{b=true}return a&&b});
+   check('folder ancestors create stable tree',()=>folderAncestors('A/B/C').join('|')==='A|A/B|A/B/C');
+   check('curve drag moves grouped keys with relative spacing',()=>{const e=mk('drag',[0,10,20]),r=buildCurveDragContract(e,'transform.x',[0,10],0,2,5),keys=r.contract.channels[0].keyframes;return keys[0].frame===2&&keys[1].frame===12&&keys[0].value===5&&keys[1].value===15});
+   check('curve drag rejects occupied frames atomically',()=>{const e=mk('collision',[0,10,20]);try{buildCurveDragContract(e,'transform.x',[0],0,10,0);return false}catch{return JSON.stringify(e.animationContract.channels[0].keyframes.map(k=>k.frame))==='[0,10,20]'}});
+   check('curve drag rejects value bounds',()=>{const e=mk('bounds',[0,10,20]);try{buildCurveDragContract(e,'transform.x',[0],0,0,10000001);return false}catch{return true}});
+   check('portable import rejects unsafe channel path',()=>{try{normalizePortableContract({version:1,channels:[{property:'__proto__.polluted',keyframes:[{frame:0,value:1}]}]});return false}catch{return true}});
+   check('portable import accepts safe supported channel',()=>normalizePortableContract({version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:0},{frame:10,value:10}]}]}).channels.length===1);
+   check('cache key changes when keyframe values change',()=>{const a=mk('cache'),before=pathCacheKey(a,'transform.x');a.animationContract.channels[0].keyframes[1].value=11;return before!==pathCacheKey(a,'transform.x')});
+   check('cache uses bounded LRU size and evicts oldest entry',()=>{state145.curveCache.clear();for(let i=0;i<80;i++)cacheSet('cache-'+i,{i});return state145.curveCache.size===64&&!state145.curveCache.has('cache-0')&&state145.curveCache.has('cache-79')&&maxVisibleMarkers===240&&maxChannels===6});
+   check('audio volume and pan frame-plan parity',()=>{const e={id:'audio',type:'audio',frameTiming:{startFrame:0,durationFrames:21},transform:{},style:{volume:1,pan:-1},effects:{},animationContract:{version:1,channels:[{id:'v',property:'style.volume',keyframes:[{frame:0,value:1},{frame:20,value:.25}]},{id:'p',property:'style.pan',keyframes:[{frame:0,value:-1},{frame:20,value:1}]}]}};for(let f=0;f<=20;f++){const a=K.applyToElement(e,f,{durationFrames:21}),b=K.evaluateDocument({elements:[e]},f)[0];if(!b.active||Math.abs(a.style.volume-b.style.volume)>1e-10||Math.abs(a.style.pan-b.style.pan)>1e-10)return false;}return true});
+   check('DB_VERSION remains 11',()=>DB_VERSION===11);
+   return {passed:checks.filter(row=>row.passed).length,total:checks.length,checks};
+  }
+ };
+ window.TextVideoEditerV29145Diagnostics=Object.freeze(diagnostics);
+ try{if(document.readyState!=='loading')attachEditor();else document.addEventListener('DOMContentLoaded',attachEditor,{once:true});}catch(error){console.warn('V2.9.145 initial attach skipped:',error)}
+})();
+
+};
 })();
 
 </script><style id="project-hub-mobile-single-line-header">
@@ -30989,202 +31667,7 @@ ${output}
 @media(max-width:560px){.tve-kf-bezier-card{grid-template-columns:1fr}.tve-kf-batch-move{grid-template-columns:1fr 1fr}.tve-kf-batch-move button{grid-column:1/-1}}
 </style>
 <script id="tve-v29142-project-keyframe-enhancements">
-(()=>{
- 'use strict';
- if(window.__tveV29142Installed)return;window.__tveV29142Installed=true;
- const K=window.TextVideoEditerKeyframeEngine;
- const clone=value=>JSON.parse(JSON.stringify(value??null));
- const own=(obj,key)=>Object.prototype.hasOwnProperty.call(obj||{},key);
- const uniqueId=()=>typeof uid==='function'?uid('motion-preset'):('motion-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10));
- function buildMultiClipMove(elements,property,frames,delta){
-  if(!Array.isArray(elements)||elements.length<2)throw new Error('2件以上のクリップを選択してください');
-  if(!Array.isArray(frames)||!frames.length||!frames.every(Number.isSafeInteger))throw new TypeError('移動するフレームを整数で指定してください');
-  if(!Number.isSafeInteger(delta)||delta===0)throw new TypeError('移動量は0以外の整数で指定してください');
-  const picked=[...new Set(frames)].sort((a,b)=>a-b),updates=[];
-  for(const element of elements){
-   const duration=tveProjectKeyframeDuration(element),source=element.animationContract||{version:1,channels:[]};
-   if(!tveProjectKeyframeProps(element).some(item=>item.path===property))throw new Error(`${element.name||element.id} は ${property} を編集できません`);
-   const contract=clone(source),channel=contract.channels?.find(item=>item.property===property);
-   if(!channel)throw new Error(`${element.name||element.id} に対象チャンネルがありません`);
-   const byFrame=new Map(channel.keyframes.map(key=>[key.frame,key]));
-   for(const frame of picked)if(!byFrame.has(frame))throw new Error(`${element.name||element.id} に ${frame}F のキーがありません`);
-   const targets=picked.map(frame=>frame+delta);
-   if(targets.some(frame=>frame<0||frame>=duration))throw new RangeError(`${element.name||element.id} の移動先がクリップ範囲外です`);
-   if(new Set(targets).size!==targets.length)throw new Error('移動先フレームが重複します');
-   const moving=new Set(picked),occupied=new Set(channel.keyframes.filter(key=>!moving.has(key.frame)).map(key=>key.frame));
-   for(const target of targets)if(occupied.has(target))throw new Error(`${element.name||element.id} の ${target}F に既存キーがあります`);
-   for(let index=0;index<picked.length;index++)byFrame.get(picked[index]).frame=targets[index];
-   channel.keyframes.sort((a,b)=>a.frame-b.frame);
-   const checked=K.validateContract(contract,{durationFrames:duration});if(!checked.valid)throw new Error(`${element.name||element.id}：${checked.errors.join(' / ')}`);
-   updates.push({id:String(element.id),contract:checked.contract,frames:targets});
-  }
-  return updates;
- }
- function commitMultiClipMove(elements,property,frames,delta){
-  const updates=buildMultiClipMove(elements,property,frames,delta);
-  const ok=commit('複数クリップのキーフレームを一括移動',project=>{
-   const map=new Map(project.elements.map(element=>[String(element.id),element]));
-   for(const row of updates){const target=map.get(row.id);if(!target)throw new Error(`対象クリップが見つかりません：${row.id}`);target.animationContract=row.contract;}
-  });
-  if(ok){toast(`${elements.length}件のクリップで ${frames.length}個のキーを一括移動しました`);try{renderTimeline();renderSelection();}catch{}}
-  return ok;
- }
- function rebaseEffectContract(contract,from,to,kind,duration){
-  const next=clone(contract||{version:1,channels:[]});let removed=0,remapped=0;
-  for(const channel of [...(next.channels||[])]){
-   const match=String(channel.property||'').match(/^effects\.cutEdit\[(\d{1,3})\]\.parameters\.([A-Za-z][A-Za-z0-9_-]{0,63})$/);if(!match)continue;
-   const index=Number(match[1]);let mapped=index;
-   if(kind==='delete'){if(index===from){next.channels=next.channels.filter(item=>item!==channel);removed++;continue;}if(index>from)mapped=index-1;}
-   else if(kind==='move'){
-    if(index===from)mapped=to;
-    else if(from<to&&index>from&&index<=to)mapped=index-1;
-    else if(from>to&&index>=to&&index<from)mapped=index+1;
-   }
-   if(mapped!==index){channel.property=`effects.cutEdit[${mapped}].parameters.${match[2]}`;remapped++;}
-  }
-  const checked=K.validateContract(next,{durationFrames:duration});if(!checked.valid)throw new Error('エフェクト変更後のキーフレーム参照が不正です：'+checked.errors.join(' / '));
-  return {contract:checked.contract,removed,remapped};
- }
- function presetBundleValidate(bundle){
-  if(!bundle||typeof bundle!=='object'||Array.isArray(bundle)||bundle.schema!=='TextVideoEditer.MotionPresetBundle'||bundle.version!==1||!Array.isArray(bundle.presets))throw new TypeError('モーションプリセットJSONの形式が違います');
-  if(bundle.presets.length<1||bundle.presets.length>24)throw new RangeError('JSON内のプリセットは1〜24件にしてください');
-  const names=new Set(),out=[];
-  for(const row of bundle.presets){
-   if(!row||typeof row!=='object'||Array.isArray(row))throw new TypeError('プリセット項目が不正です');
-   const name=String(row.name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)throw new TypeError('プリセット名が空です');
-   const key=name.toLocaleLowerCase();if(names.has(key))throw new Error(`JSON内に重複した名前があります：${name}`);names.add(key);
-   const contract=K.normalizeContract(row.animationContract||{}),count=contract.channels.reduce((sum,channel)=>sum+channel.keyframes.length,0);
-   if(!contract.channels.length||contract.channels.length>32||count>500)throw new RangeError(`${name} のチャンネル／キー数が上限を超えています`);
-   const effectRequirements=(Array.isArray(row.effectRequirements)?row.effectRequirements:[]).map(item=>{
-    if(!item||typeof item!=='object'||!/^effects\.cutEdit\[\d{1,3}\]\.parameters\.[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(String(item.path||''))||!String(item.effectType||'').trim()||String(item.effectType).length>40)throw new TypeError(`${name} のエフェクト参照要件が不正です`);
-    if(!contract.channels.some(channel=>channel.property===item.path))throw new Error(`${name} のエフェクト参照がチャンネルと一致しません`);
-    return {path:String(item.path),effectType:String(item.effectType)};
-   });
-   if(effectRequirements.length>32)throw new RangeError(`${name} のエフェクト参照要件が多すぎます`);
-   const sourceType=String(row.sourceType||'any');if(sourceType.length>32)throw new TypeError('sourceTypeが長すぎます');
-   const category=['intro','outro','loop','title','audio','custom'].includes(String(row.category||''))?String(row.category):'custom';out.push({id:uniqueId(),name,sourceType,category,favorite:row.favorite===true,tags:Array.isArray(row.tags)?row.tags.map(tag=>String(tag).slice(0,24)).slice(0,8):[],animationContract:contract,effectRequirements});
-  }
-  return out;
- }
- function exportPresetBundle(){
-  const presets=tveProjectKeyframeSavedPresets();if(!presets.length)throw new Error('先にモーションプリセットを保存してください');
-  const bundle={schema:'TextVideoEditer.MotionPresetBundle',version:1,application:'TextVideoEditer',applicationVersion:'2.9.148',exportedAt:new Date().toISOString(),presets:presets.map(item=>({name:item.name,sourceType:item.sourceType,category:item.category||'custom',favorite:item.favorite===true,tags:item.tags||[],animationContract:item.animationContract,effectRequirements:item.effectRequirements||[]}))};
-  const blob=new Blob([JSON.stringify(bundle,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='TextVideoEditer_MotionPresets_V2.9.146.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);return bundle.presets.length;
- }
- async function importPresetFile(file){
-  if(!file)throw new Error('JSONファイルを選択してください');if(file.size>256*1024)throw new RangeError('JSONファイルは256KB以下にしてください');
-  let parsed;try{parsed=JSON.parse(await file.text())}catch{throw new Error('JSONを読み取れません。ファイル形式を確認してください')}
-  const incoming=presetBundleValidate(parsed),existing=tveProjectKeyframeSavedPresets();
-  if(existing.length+incoming.length>24)throw new RangeError(`保存上限24件を超えます（現在${existing.length}件）`);
-  const names=new Set(existing.map(item=>item.name.toLocaleLowerCase()));
-  for(const row of incoming){const key=row.name.toLocaleLowerCase();if(names.has(key))throw new Error(`同じ名前のプリセットが既にあります：${row.name}`);names.add(key)}
-  const merged=[...existing,...incoming];
-  const ok=commit('モーションプリセットJSONを読み込み',project=>{project.projectSettings=project.projectSettings||{};project.projectSettings.keyframeMotionPresets=merged;});
-  if(ok){toast(`${incoming.length}件のモーションプリセットを読み込みました`);try{renderProjectKeyframePanel(selected())}catch{}}
-  return ok?incoming.length:0;
- }
- function bezierPointToValues(svg,point){
-  const rect=svg.getBoundingClientRect();if(!rect.width||!rect.height)throw new Error('Bezierグラフの表示領域を取得できません');
-  const x=(point.clientX-rect.left)/rect.width*200,y=(point.clientY-rect.top)/rect.height*160;
-  return {x:Math.max(0,Math.min(1,(x-20)/160)),y:Math.max(-1,Math.min(2,(140-y)/100))};
- }
- function graphHandlePoint(x,y){return {x:20+160*Math.max(0,Math.min(1,x)),y:Math.max(12,Math.min(148,140-100*Math.max(-.08,Math.min(1.28,y))))};}
- function drawBezierGraph(host){
-  const svg=host.querySelector('#tveProjectKfBezierGraph');if(!svg)return;
-  const read=id=>Number(host.querySelector('#'+id)?.value);
-  const x1=Number.isFinite(read('tveProjectKfX1'))?read('tveProjectKfX1'):.25,y1=Number.isFinite(read('tveProjectKfY1'))?read('tveProjectKfY1'):.1,x2=Number.isFinite(read('tveProjectKfX2'))?read('tveProjectKfX2'):.25,y2=Number.isFinite(read('tveProjectKfY2'))?read('tveProjectKfY2'):1;
-  const p1=graphHandlePoint(x1,y1),p2=graphHandlePoint(x2,y2);
-  const path=svg.querySelector('.tve-kf-curve');if(path)path.setAttribute('d',`M20 140 C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, 180 40`);
-  const l1=svg.querySelector('[data-guide="1"]'),l2=svg.querySelector('[data-guide="2"]'),h1=svg.querySelector('[data-handle="1"]'),h2=svg.querySelector('[data-handle="2"]');
-  if(l1){l1.setAttribute('x2',p1.x);l1.setAttribute('y2',p1.y)}if(l2){l2.setAttribute('x1',p2.x);l2.setAttribute('y1',p2.y)}
-  if(h1){h1.setAttribute('cx',p1.x);h1.setAttribute('cy',p1.y)}if(h2){h2.setAttribute('cx',p2.x);h2.setAttribute('cy',p2.y)}
- }
- function addBezierGraph(host){
-  if(!host?.querySelector('.tve-kf-editor')||host.querySelector('#tveProjectKfBezierGraph'))return;
-  const status=host.querySelector('#tveProjectKfStatus');if(!status)return;
-  const card=document.createElement('section');card.className='tve-kf-card';card.innerHTML=`<div class="section-label">Bezierカーブ・グラフィカル編集</div><div class="tve-kf-bezier-card"><svg id="tveProjectKfBezierGraph" class="tve-kf-bezier-graph" viewBox="0 0 200 160" role="img" aria-label="Bezierイージング曲線。制御点をドラッグできます"><path d="M20 140 L180 140 M20 40 L180 40 M20 40 L20 140 M180 40 L180 140" class="tve-kf-guide"/><path d="M20 140 C60 124 60 40 180 40" class="tve-kf-curve"/><line data-guide="1" x1="20" y1="140" x2="60" y2="124" class="tve-kf-guide"/><line data-guide="2" x1="140" y1="40" x2="180" y2="40" class="tve-kf-guide"/><circle data-handle="1" cx="60" cy="124" r="6" fill="#48b6e5"/><circle data-handle="2" cx="140" cy="40" r="6" fill="#f4b942"/><text x="20" y="155" font-size="8" fill="currentColor">0</text><text x="174" y="155" font-size="8" fill="currentColor">1</text><text x="5" y="43" font-size="8" fill="currentColor">1</text></svg><div><div class="help">青・黄の制御点をドラッグすると数値欄へ反映します。点のY値は -1〜2、X値は0〜1で調整できます。</div><div class="tve-kf-toolbar"><button type="button" class="primary-btn small" data-tve-kf-bezier-commit>現在フレームへBezierキーを保存</button></div><div class="help" id="tveProjectKfBezierStatus" role="status">グラフ操作は保存ボタンを押すまでプロジェクトを変更しません。</div></div></div>`;
-  status.parentNode.insertBefore(card,status);drawBezierGraph(host);
-  const svg=card.querySelector('svg');let active=null;
-  const handleDown=event=>{const handle=event.target.closest?.('[data-handle]');if(!handle)return;event.preventDefault();active=handle.dataset.handle;try{handle.setPointerCapture(event.pointerId)}catch{}};
-  const handleMove=event=>{if(!active)return;event.preventDefault();try{const values=bezierPointToValues(svg,event),prefix=active==='1'?'X1':'X2',yprefix=active==='1'?'Y1':'Y2';const x=card.querySelector('#tveProjectKf'+prefix),y=card.querySelector('#tveProjectKf'+yprefix);if(x)x.value=values.x.toFixed(3);if(y)y.value=values.y.toFixed(3);drawBezierGraph(card)}catch{}};
-  const handleUp=()=>{active=null};svg.addEventListener('pointerdown',handleDown);svg.addEventListener('pointermove',handleMove);svg.addEventListener('pointerup',handleUp);svg.addEventListener('pointercancel',handleUp);
-  card.querySelectorAll('#tveProjectKfX1,#tveProjectKfY1,#tveProjectKfX2,#tveProjectKfY2').forEach(input=>input.addEventListener('input',()=>drawBezierGraph(card)));
- }
- function addPresetJsonTools(host){
-  const editor=host?.querySelector('.tve-kf-editor');if(!editor||editor.querySelector('.tve-kf-import-tools'))return;
-  const bar=document.createElement('div');bar.className='tve-kf-import-tools';bar.innerHTML=`<button type="button" class="subtle-btn small" data-tve-kf-preset-export>モーションJSONを書き出し</button><button type="button" class="subtle-btn small" data-tve-kf-preset-import>モーションJSONを読み込み</button><input type="file" accept="application/json,.json" data-tve-kf-preset-file hidden><span class="help">最大24件／256KB。読み込みは重複名・不正なキー・エフェクト参照を検証します。</span>`;
-  const status=editor.querySelector('#tveProjectKfStatus');if(status)status.parentNode.insertBefore(bar,status);else editor.append(bar);
- }
- const originalRender=window.renderProjectKeyframePanel;
- if(typeof originalRender==='function')window.renderProjectKeyframePanel=function(element){const result=originalRender.apply(this,arguments);const host=document.getElementById('timelineExtensionKeyframesContent');if(host){addPresetJsonTools(host);if(tveProjectKeyframeSelectedElements().length===1)addBezierGraph(host);if(tveProjectKeyframeSelectedElements().length>1)addMultiBatchMoveTools(host)}return result};
- function addMultiBatchMoveTools(host){
-  const editor=host?.querySelector('.tve-kf-editor');if(!editor||editor.querySelector('.tve-kf-batch-move'))return;
-  const first=editor.querySelector('.tve-kf-card');if(!first)return;
-  const box=document.createElement('div');box.className='tve-kf-batch-move';box.innerHTML=`<div class="field"><label for="tveProjectKfMultiMoveFrames">共通のキー位置（例：0,12,24）</label><input id="tveProjectKfMultiMoveFrames" type="text" inputmode="numeric" placeholder="0, 12, 24"></div><div class="field"><label for="tveProjectKfMultiMoveDelta">移動量（±F）</label><input id="tveProjectKfMultiMoveDelta" type="number" step="1" value="5"></div><button type="button" class="primary-btn small" data-tve-kf-multi-move>選択クリップのキーを一括移動</button>`;
-  const note=document.createElement('div');note.className='help';note.textContent='選択中のすべてのクリップに同じプロパティ・同じフレーム位置のキーがある場合だけ、まとめて移動します。タイムライン上のマーカーをドラッグしても同じ検証を行います。';first.append(box,note);
- }
- const originalDragCommit=window.tveProjectKeyframeMarkerDragCommit;
- if(typeof originalDragCommit==='function')window.tveProjectKeyframeMarkerDragCommit=function(drag,newFrame){
-  const ids=typeof timelineMultiIds==='function'?timelineMultiIds().map(String):[];
-  if(ids.length<2||!ids.includes(String(drag.elementId)))return originalDragCommit.call(this,drag,newFrame);
-  const property=String(drag.property||tveProjectKeyframeMarkerProperty(drag.properties,drag.elementId));
-  const frames=drag.selectedFrames?.length?drag.selectedFrames.slice():[drag.startFrame];
-  const delta=newFrame-drag.startFrame;if(!delta)return false;
-  const elements=ids.map(id=>getElement(id)).filter(Boolean);if(elements.length!==ids.length)throw new Error('選択クリップの一部が見つかりません');
-  const ok=commitMultiClipMove(elements,property,frames,delta);
-  if(ok){tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(drag.elementId),property,frame:newFrame,selectedFrames:frames.map(frame=>frame+delta)};try{renderProjectKeyframePanel(selected())}catch{}}
-  return ok;
- };
- // Intercept local effect removal/reordering so animation paths are rebased in the same undoable commit.
- document.addEventListener('click',event=>{
-  const del=event.target.closest?.('[data-effect-delete]'),move=event.target.closest?.('[data-effect-move]'),button=del||move;if(!button||button.dataset.effectDelete==='global'||button.dataset.effectMove==='global')return;
-  const element=getElement(state.selectedId);if(!element)return;
-  const index=Number(button.dataset.index),oldChain=Array.isArray(element.effects?.cutEdit)?element.effects.cutEdit:[];if(!Number.isSafeInteger(index)||index<0||index>=oldChain.length)return;
-  const nextChain=clone(oldChain);let kind,from=index,to=index,label;
-  if(del){kind='delete';nextChain.splice(index,1);label='エフェクト削除とキーフレーム参照整理'}
-  else{const target=index+Number(button.dataset.dir);if(!Number.isSafeInteger(target)||target<0||target>=oldChain.length)return;kind='move';to=target;[nextChain[from],nextChain[to]]=[nextChain[to],nextChain[from]];label='エフェクト順序変更とキーフレーム参照整理'}
-  let rebased;try{rebased=rebaseEffectContract(element.animationContract,from,to,kind,tveProjectKeyframeDuration(element))}catch(error){event.preventDefault();event.stopImmediatePropagation();toast('エフェクトを変更できません：'+String(error?.message||error));return}
-  event.preventDefault();event.stopImmediatePropagation();
-  const ok=commit(label,project=>{const target=project.elements.find(item=>String(item.id)===String(element.id));if(!target)throw new Error('対象クリップが見つかりません');target.effects=target.effects||{};target.effects.cutEdit=nextChain;target.animationContract=rebased.contract;});
-  if(ok){const msg=kind==='delete'?`エフェクトを削除し、関連キー${rebased.removed}件を除去・${rebased.remapped}件を再参照しました`:`エフェクトを並べ替え、キーフレーム参照${rebased.remapped}件を更新しました`;toast(msg);try{renderEffects();renderTimeline();renderSelection()}catch{}}
- },true);
- document.addEventListener('click',event=>{
-  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
-  if(event.target.closest('[data-tve-kf-multi-move]')){
-   try{const property=String(host.querySelector('#tveProjectKfMultiProperty')?.value||tveProjectKeyframeUiState.property),raw=String(host.querySelector('#tveProjectKfMultiMoveFrames')?.value||''),frames=raw.split(',').map(part=>part.trim()).filter(Boolean).map(Number),delta=Number(host.querySelector('#tveProjectKfMultiMoveDelta')?.value);if(!frames.length||frames.some(frame=>!Number.isSafeInteger(frame)))throw new TypeError('キー位置を整数で入力してください');const ids=timelineMultiIds().map(String),elements=ids.map(id=>getElement(id)).filter(Boolean);if(elements.length!==ids.length)throw new Error('選択クリップを読み取れません');if(commitMultiClipMove(elements,property,frames,delta))renderProjectKeyframePanel(selected())}catch(error){toast('一括移動できません：'+String(error?.message||error))}return;
-  }
-  if(event.target.closest('[data-tve-kf-preset-export]')){try{const count=exportPresetBundle();toast(`${count}件のモーションプリセットを書き出しました`)}catch(error){toast(String(error?.message||error))}return}
-  if(event.target.closest('[data-tve-kf-preset-import]')){host.querySelector('[data-tve-kf-preset-file]')?.click();return}
-  if(event.target.closest('[data-tve-kf-bezier-commit]')){
-   try{const element=selected(),property=String(host.querySelector('#tveProjectKfProperty')?.value||tveProjectKeyframeUiState.property),frame=Number(host.querySelector('#tveProjectKfFrame')?.value),duration=tveProjectKeyframeDuration(element);if(!Number.isSafeInteger(frame)||frame<0||frame>=duration)throw new RangeError('フレームがクリップ範囲外です');const current=K.applyToElement(element,frame,{durationFrames:duration}),evaluated=tveProjectKeyframeReadPath(current,property),value=Number.isFinite(Number(evaluated))?Number(evaluated):Number(host.querySelector('#tveProjectKfValue')?.value);const easing={x1:Number(host.querySelector('#tveProjectKfX1')?.value),y1:Number(host.querySelector('#tveProjectKfY1')?.value),x2:Number(host.querySelector('#tveProjectKfX2')?.value),y2:Number(host.querySelector('#tveProjectKfY2')?.value)};const next=K.upsertKeyframe(element.animationContract||{},property,frame,value,{interpolation:'bezier',easing});if(tveCommitProjectKeyframe(element.id,next,'Bezierカーブを保存')){tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(element.id),property,frame};toast('Bezierカーブを保存しました');renderProjectKeyframePanel(element)}}catch(error){toast('Bezierを保存できません：'+String(error?.message||error))}return;
-  }
- },true);
- document.addEventListener('change',async event=>{
-  const input=event.target.closest?.('[data-tve-kf-preset-file]');if(!input)return;const file=input.files?.[0];try{const count=await importPresetFile(file);if(count)renderProjectKeyframePanel(selected())}catch(error){toast('JSONを読み込めません：'+String(error?.message||error))}finally{input.value=''}
- });
- document.addEventListener('input',event=>{const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host||!event.target.matches('#tveProjectKfX1,#tveProjectKfY1,#tveProjectKfX2,#tveProjectKfY2'))return;drawBezierGraph(host)});
- const diagnostics={
-  version:'2.9.145',
-  buildMultiClipMove, rebaseEffectContract, presetBundleValidate, bezierPointToValues,
-  selfTest(){const checks=[],check=(name,fn)=>{try{checks.push({name,passed:fn()===true})}catch(error){checks.push({name,passed:false,error:String(error?.message||error)})}};
-   check('multi-clip movement preserves key spacing in every clip',()=>{const mk=(id)=>({id,type:'video',timing:{duration:4},animationContract:{version:1,channels:[{id:'x',property:'transform.x',keyframes:[{frame:0,value:1},{frame:5,value:2},{frame:10,value:3}]}]}});const updates=buildMultiClipMove([mk('a'),mk('b')],'transform.x',[0,5],3);return updates.length===2&&updates.every(row=>row.contract.channels[0].keyframes.map(key=>key.frame).join(',')==='3,8,10')});
-   check('multi-clip movement rejects a missing counterpart key',()=>{const a={id:'a',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}},b={id:'b',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:1,value:1}]}]}};try{buildMultiClipMove([a,b],'transform.x',[0],1);return false}catch{return true}});
-   check('multi-clip movement rejects destination collisions atomically',()=>{const mk=(id)=>({id,type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1},{frame:2,value:2}]}]}});try{buildMultiClipMove([mk('a'),mk('b')],'transform.x',[0],2);return false}catch{return true}});
-   check('effect delete removes deleted parameter lanes and shifts following indexes',()=>{const c={version:1,channels:[{property:'effects.cutEdit[0].parameters.radius',keyframes:[{frame:0,value:1}]},{property:'effects.cutEdit[2].parameters.amount',keyframes:[{frame:0,value:.2}]}]};const r=rebaseEffectContract(c,0,0,'delete',30);return r.removed===1&&r.remapped===1&&r.contract.channels[0].property==='effects.cutEdit[1].parameters.amount'});
-   check('effect reorder remaps crossed indexes',()=>{const c={version:1,channels:[0,1,2].map(i=>({property:`effects.cutEdit[${i}].parameters.radius`,keyframes:[{frame:0,value:i}]}))};const r=rebaseEffectContract(c,0,2,'move',30);return r.contract.channels.map(x=>x.property).join('|')==='effects.cutEdit[2].parameters.radius|effects.cutEdit[0].parameters.radius|effects.cutEdit[1].parameters.radius'});
-   check('preset bundle validates normalized contracts and assigns fresh ids',()=>{const b={schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:[{name:'Test',sourceType:'video',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}}]};const a=presetBundleValidate(b);return a.length===1&&a[0].name==='Test'&&!!a[0].id});
-   check('preset bundle rejects duplicates and unsafe effect paths',()=>{const dup={schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:[{name:'A',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}},{name:'a',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}}]};let d=false;try{presetBundleValidate(dup)}catch{d=true}const bad={schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:[{name:'B',animationContract:{channels:[{property:'effects.cutEdit[0].parameters.__proto__',keyframes:[{frame:0,value:1}]}]},effectRequirements:[{path:'effects.cutEdit[0].parameters.__proto__',effectType:'blur'}]}]};let x=false;try{presetBundleValidate(bad)}catch{x=true}return d&&x});
-   check('bezier graph coordinate conversion stays bounded',()=>{const svg={getBoundingClientRect:()=>({left:0,top:0,width:200,height:160})};const a=bezierPointToValues(svg,{clientX:100,clientY:80}),b=bezierPointToValues(svg,{clientX:-100,clientY:800});return a.x>=0&&a.x<=1&&a.y>=-1&&a.y<=2&&b.x===0&&b.y===-1});
-   check('multi-clip validation does not mutate original project contracts',()=>{const a={id:'a',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1},{frame:4,value:2}]}]}},b={id:'b',type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:3},{frame:4,value:4}]}]}};const before=JSON.stringify([a.animationContract,b.animationContract]);buildMultiClipMove([a,b],'transform.x',[0],1);return JSON.stringify([a.animationContract,b.animationContract])===before});
-   check('multi-clip movement deduplicates repeated selected frame positions',()=>{const mk=id=>({id,type:'video',timing:{duration:4},animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1},{frame:5,value:2}]}]}});const rows=buildMultiClipMove([mk('a'),mk('b')],'transform.x',[0,0],1);return rows.every(row=>row.contract.channels[0].keyframes.map(key=>key.frame).join(',')==='1,5')});
-   check('effect rebase preserves non-effect animation lanes',()=>{const c={version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:2}]},{property:'effects.cutEdit[1].parameters.radius',keyframes:[{frame:0,value:4}]}]};const r=rebaseEffectContract(c,0,0,'delete',30);return r.contract.channels.length===2&&r.contract.channels[0].property==='transform.x'&&r.contract.channels[1].property==='effects.cutEdit[0].parameters.radius'});
-   check('preset bundle enforces the 24-item limit',()=>{const p={name:'x',animationContract:{channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}};try{presetBundleValidate({schema:'TextVideoEditer.MotionPresetBundle',version:1,presets:Array.from({length:25},(_,i)=>({...p,name:'p'+i}))});return false}catch{return true}});
-   check('project DB version remains unchanged',()=>typeof DB_VERSION==='number'&&DB_VERSION===11);
-   return {passed:checks.filter(row=>row.passed).length,total:checks.length,checks};
-  }
- };
- window.TextVideoEditerV29142Diagnostics=Object.freeze(diagnostics);
-})();
+(()=>{const registry=window.__tveScopedMotionInstallers;const install=registry?.v29142;if(registry)delete registry.v29142;if(typeof install==='function')install();})();
 </script>
 <!-- V2.9.142: add cross-clip selected-key marker drag and batch move, interactive Bezier graph editing, portable validated motion preset JSON import/export, and atomic effect-chain keyframe path rebasing; DB_VERSION 11 unchanged. -->
 <!-- V2.9.145: add multi-channel atomic key editing, motion copy/paste, interpolation comparison/application, categorized searchable favorite preset library; DB_VERSION 11 unchanged. -->
@@ -31232,230 +31715,7 @@ ${output}
 @media(max-width:620px){.tve-v144-sync-grid,.tve-v144-preset-editor-grid{grid-template-columns:1fr}.tve-v144-preview-toolbar{grid-template-columns:1fr auto}}
 </style>
 <script id="tve-v29144-motion-runtime">
-(()=>{
- 'use strict';
- if(window.__tveV29144Installed)return;window.__tveV29144Installed=true;
- const K=window.TextVideoEditerKeyframeEngine;
- const clone=value=>JSON.parse(JSON.stringify(value??null));
- const own=(obj,key)=>Object.prototype.hasOwnProperty.call(obj||{},key);
- const CATEGORIES=window.TVE_V29143_CATEGORIES||{intro:'イントロ',outro:'アウトロ',loop:'ループ',title:'タイトル',audio:'音声',custom:'カスタム'};
- let presetEditState=null, previewFrame=null, previewRaf=0, lastPreviewSignature='';
- const categoryAllowed=new Set(Object.keys(CATEGORIES));
- function readPath(object,path){return typeof tveProjectKeyframeReadPath==='function'?tveProjectKeyframeReadPath(object,path):String(path).split('.').reduce((v,k)=>v?.[k],object)}
- function durationOf(element){return Math.max(1,Number(tveProjectKeyframeDuration(element))||1)}
- function buildSynchronizedContracts(elements,sourceId,property){
-  if(!Array.isArray(elements)||elements.length<2)throw new Error('2件以上のクリップを選択してください');
-  const unique=new Set(elements.map(item=>String(item?.id||'')));if(unique.size!==elements.length||unique.has(''))throw new Error('クリップIDが重複または空です');
-  const source=elements.find(item=>String(item.id)===String(sourceId));if(!source)throw new Error('基準クリップが見つかりません');
-  if(!elements.every(item=>tveProjectKeyframeProps(item).some(spec=>spec.path===property)))throw new Error('選択クリップの一部がこのチャンネルに対応していません');
-  const sourceDuration=durationOf(source),sourceContract=K.normalizeContract(source.animationContract||{}),sourceChannel=sourceContract.channels.find(channel=>channel.property===property);
-  if(!sourceChannel||sourceChannel.keyframes.length<2)throw new Error('基準クリップに2個以上のキーフレームが必要です');
-  const sourceKeys=sourceChannel.keyframes.map(key=>clone(key)).sort((a,b)=>a.frame-b.frame);
-  const updates=[];
-  for(const target of elements){
-   const targetDuration=durationOf(target),contract=K.normalizeContract(target.animationContract||{}),existing=contract.channels.find(channel=>channel.property===property);
-   const denominator=Math.max(1,sourceDuration-1),targetMax=targetDuration-1;
-   const mapped=sourceKeys.map(key=>({source:key,frame:Math.round((key.frame/denominator)*targetMax)}));
-   const frameSet=new Set();for(const row of mapped){if(!Number.isSafeInteger(row.frame)||row.frame<0||row.frame>=targetDuration)throw new RangeError(`${target.name||target.id} の同期位置が範囲外です`);if(frameSet.has(row.frame))throw new Error(`${target.name||target.id} は尺が短く、キー位置が重複します`);frameSet.add(row.frame)}
-   const next={...contract,channels:contract.channels.filter(channel=>channel.property!==property)};
-   for(const row of mapped){
-    const sampled=K.applyToElement(target,row.frame,{durationFrames:targetDuration});
-    const raw=readPath(sampled,property),fallback=readPath(target,property),value=Number.isFinite(Number(raw))?Number(raw):Number(fallback);
-    if(!Number.isFinite(value))throw new Error(`${target.name||target.id} の ${property} を評価できません`);
-    const sourceKey=row.source,mode=['linear','hold','bezier'].includes(sourceKey.interpolation)?sourceKey.interpolation:(sourceChannel.interpolation||'linear');
-    const options={interpolation:mode};if(sourceKey.easing&&typeof sourceKey.easing==='object')options.easing=clone(sourceKey.easing);
-    const built=K.upsertKeyframe(next,property,row.frame,value,options);
-    next.channels=built.channels;
-   }
-   const validation=K.validateContract(next,{durationFrames:targetDuration});if(!validation.valid)throw new Error(`${target.name||target.id}：${validation.errors.join(' / ')}`);
-   updates.push({id:String(target.id),contract:validation.contract,frames:mapped.map(row=>row.frame),sampledValues:mapped.map(row=>Number(readPath(K.applyToElement(target,row.frame,{durationFrames:targetDuration}),property)))});
-  }
-  return updates;
- }
- function buildPresetOverwrite(presets,id,source,draft){
-  const rows=Array.isArray(presets)?clone(presets):[],index=rows.findIndex(item=>String(item.id)===String(id));if(index<0)throw new Error('上書き対象のプリセットが見つかりません');
-  if(!source||!source.id)throw new Error('上書き元クリップがありません');
-  const name=String(draft?.name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)throw new TypeError('プリセット名を入力してください');
-  if(rows.some((item,i)=>i!==index&&String(item.name||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase()))throw new Error('同じ名前のプリセットが既にあります');
-  const category=categoryAllowed.has(String(draft?.category))?String(draft.category):'custom';
-  const tags=[...new Set(String(draft?.tags||'').split(',').map(x=>x.trim().slice(0,24)).filter(Boolean))].slice(0,8);
-  const contract=K.normalizeContract(source.animationContract||{}),duration=durationOf(source),validation=K.validateContract(contract,{durationFrames:duration});if(!validation.valid)throw new Error(validation.errors.join(' / '));
-  const keyCount=contract.channels.reduce((n,ch)=>n+ch.keyframes.length,0);if(!contract.channels.length||contract.channels.length>32||keyCount>500)throw new RangeError('キーフレーム数またはチャンネル数が上限を超えています');
-  const effectRequirements=contract.channels.map(channel=>{
-   const match=String(channel.property).match(/^effects\.cutEdit\[(\d{1,3})\]\.parameters\.([A-Za-z][A-Za-z0-9_-]{0,63})$/);if(!match)return null;
-   const effect=source.effects?.cutEdit?.[Number(match[1])];if(!effect)throw new Error(`参照エフェクトがありません：${channel.property}`);
-   return {path:channel.property,effectType:String(effect.type||'')};
-  }).filter(Boolean);
-  rows[index]={...rows[index],id:String(rows[index].id),name,sourceType:String(source.type||'any'),category,favorite:draft?.favorite===true,tags,effectRequirements,animationContract:contract};
-  return rows;
- }
- function previewState(element,property,localFrame){
-  const duration=durationOf(element),frame=Math.max(0,Math.min(duration-1,Math.trunc(Number(localFrame)||0))),evaluated=K.applyToElement(element,frame,{durationFrames:duration}),raw=readPath(evaluated,property);
-  const rate=tveProjectKeyframeRate(),timelineStart=Math.max(0,Number(element.timing?.timelineStart)||0),absoluteFrame=Math.max(0,FrameEngine.secondsToFrame(timelineStart,rate,'nearest')+frame);
-  return {frame,absoluteFrame,duration,value:Number.isFinite(Number(raw))?Number(raw):null,evaluated};
- }
- function makeCurvePath(element,property,width=300,height=86){
-  const duration=durationOf(element),samples=Math.min(120,Math.max(24,duration)),values=[];
-  for(let i=0;i<=samples;i++){const frame=Math.round((i/samples)*(duration-1)),v=readPath(K.applyToElement(element,frame,{durationFrames:duration}),property);if(Number.isFinite(Number(v)))values.push({frame,value:Number(v)});}
-  if(!values.length)return '';
-  let min=Math.min(...values.map(v=>v.value)),max=Math.max(...values.map(v=>v.value));if(Math.abs(max-min)<1e-9){min-=.5;max+=.5}
-  const pad=8,innerW=width-pad*2,innerH=height-pad*2;
-  return values.map((row,index)=>`${index?'L':'M'}${(pad+(row.frame/Math.max(1,duration-1))*innerW).toFixed(2)},${(pad+(1-(row.value-min)/(max-min))*innerH).toFixed(2)}`).join(' ');
- }
- function updatePreview(host,element,property,frame){
-  if(!host||!element)return;
-  const preview=previewState(element,property,frame),valueNode=host.querySelector('[data-v144-preview-value]'),labelNode=host.querySelector('[data-v144-preview-status]'),graph=host.querySelector('[data-v144-preview-curve]'),range=host.querySelector('[data-v144-preview-frame]'),frameNode=host.querySelector('[data-v144-preview-frame-label]');
-  if(valueNode)valueNode.textContent=preview.value==null?'—':`${Number(preview.value.toFixed(4))}`;
-  if(labelNode)labelNode.textContent=`${property} · ${preview.frame}F / ${preview.duration-1}F`;
-  if(frameNode)frameNode.textContent=`${preview.frame}F`;
-  if(graph)graph.setAttribute('d',makeCurvePath(element,property));
-  if(range&&Number(range.value)!==preview.frame)range.value=String(preview.frame);
-  const signature=`${element.id}|${property}|${preview.frame}|${state.project?._revision||projectMutationRevision||0}`;
-  if(signature===lastPreviewSignature)return;
-  lastPreviewSignature=signature;
-  if(state.playing){if(labelNode)labelNode.textContent+=' · 再生中はプレビュー描画を優先';return;}
-  const canvas=document.getElementById(state.mode==='effects'?'effectCanvas':'previewCanvas');
-  if(canvas&&typeof stage7DrawPreviewCanvas==='function'&&!state.drag&&!state.previewDrag){
-   if(previewRaf)cancelAnimationFrame(previewRaf);
-   previewRaf=requestAnimationFrame(()=>{
-    previewRaf=0;
-    try{
-     const visual=(state.project?.elements||[]).filter(item=>item&&item.type!=='audio');
-     Promise.resolve(stage7DrawPreviewCanvas(canvas,visual,preview.absoluteFrame)).catch(error=>console.debug('V2.9.145 frame preview skipped:',error));
-    }catch(error){if(labelNode)labelNode.textContent+=' · プレビュー描画を開始できません';}
-   });
-  }
- }
- function attachPreview(editor){
-  const elements=typeof tveProjectKeyframeSelectedElements==='function'?tveProjectKeyframeSelectedElements():[selected()].filter(Boolean);
-  if(elements.length!==1)return;
-  const element=elements[0],properties=tveProjectKeyframeProps(element),property=properties.some(item=>item.path===tveProjectKeyframeUiState.property)?tveProjectKeyframeUiState.property:(properties[0]?.path||'');if(!property)return;
-  let card=editor.querySelector('.tve-v144-preview');
-  if(!card){card=document.createElement('section');card.className='tve-kf-card tve-v144-preview';card.innerHTML=`<div class="tve-v144-preview-head"><strong>モーション・リアルタイムプレビュー</strong><span class="help">共通フレーム評価</span></div><svg class="tve-v144-preview-graph" viewBox="0 0 300 86" role="img" aria-label="選択チャンネルのアニメーションカーブ"><path class="axis" d="M8 8V78H292"/><path data-v144-preview-curve d=""/></svg><div class="tve-v144-preview-toolbar"><input type="range" min="0" max="1" step="1" value="0" data-v144-preview-frame aria-label="プレビューするクリップ内フレーム"><strong data-v144-preview-frame-label>0F</strong></div><div class="tve-v144-preview-head"><span class="help" data-v144-preview-status></span><strong class="tve-v144-preview-value" data-v144-preview-value>—</strong></div><p class="help">フレームを動かすと同じプロジェクトフレーム評価経路でメインプレビューを更新します。プロジェクトの再生位置・保存データは変更しません。</p>`;
-   const tools=editor.querySelector('.tve-v29143-tools');if(tools)tools.parentNode.insertBefore(card,tools);else editor.prepend(card);
-  }
-  const range=card.querySelector('[data-v144-preview-frame]');range.max=String(Math.max(0,durationOf(element)-1));
-  const frame=Math.max(0,Math.min(Number(range.max),Number.isSafeInteger(tveProjectKeyframeUiState.frame)?tveProjectKeyframeUiState.frame:tveProjectKeyframeLocalFrame(element)));
-  range.value=String(frame);updatePreview(card,element,property,frame);
- }
- function attachSync(editor,tools){
-  const elements=typeof tveProjectKeyframeSelectedElements==='function'?tveProjectKeyframeSelectedElements():[];
-  let card=editor.querySelector('.tve-v144-sync');
-  if(elements.length<2){if(card)card.remove();return;}
-  const specs=tveProjectKeyframeCommonProperties(elements);if(!specs.length){if(card)card.remove();return;}
-  if(!card){card=document.createElement('section');card.className='tve-kf-card tve-v144-sync';card.innerHTML=`<div class="tve-v144-sync-head"><strong>複数クリップのモーション同期</strong><span class="help">キー位置を尺比率で整列</span></div><p class="help">基準クリップのキーフレーム時刻を各クリップの尺に合わせて正規化します。各クリップ固有の評価値は同期位置でサンプリングして保持します。全対象を1つのUndo履歴で更新します。</p><div class="tve-v144-sync-grid"><div class="field"><label for="tveV29144SyncSource">基準クリップ</label><select id="tveV29144SyncSource"></select></div><div class="field"><label for="tveV29144SyncProperty">同期チャンネル</label><select id="tveV29144SyncProperty"></select></div></div><div class="tve-kf-toolbar"><button type="button" class="primary-btn small" data-v144-motion-sync>キーフレーム時刻を同期</button></div><div class="help" data-v144-sync-status role="status" aria-live="polite"></div>`;
-   const anchor=tools||editor.lastElementChild;if(anchor)anchor.insertAdjacentElement('afterend',card);else editor.append(card);
-  }
-  const source=card.querySelector('#tveV29144SyncSource'),property=card.querySelector('#tveV29144SyncProperty'),oldSource=source.value,oldProperty=property.value;
-  source.innerHTML=elements.map(item=>`<option value="${escapeAttr(item.id)}">${escapeHtml(item.name||item.content||item.id)}</option>`).join('');
-  property.innerHTML=specs.map(item=>`<option value="${escapeAttr(item.path)}">${escapeHtml(item.label||item.path)}</option>`).join('');
-  if(elements.some(item=>String(item.id)===oldSource))source.value=oldSource;
-  if(specs.some(item=>item.path===oldProperty))property.value=oldProperty;
- }
- function setPresetEditForm(card,item,sourceElement){
-  const form=card?.querySelector('[data-v144-preset-editor]');if(!form)return;
-  if(!item){presetEditState=null;form.hidden=true;return;}
-  presetEditState={id:String(item.id),sourceElementId:String(sourceElement?.id||'')};
-  form.hidden=false;form.querySelector('[data-v144-preset-name]').value=item.name;
-  form.querySelector('[data-v144-preset-category]').value=categoryAllowed.has(item.category)?item.category:'custom';
-  form.querySelector('[data-v144-preset-tags]').value=(item.tags||[]).join(', ');
-  form.querySelector('[data-v144-preset-favorite]').checked=item.favorite===true;
-  form.querySelector('[data-v144-preset-source]').textContent=sourceElement?`上書き元：${sourceElement.name||sourceElement.content||sourceElement.id}`:'上書き元クリップがありません';
- }
- function attachPresetEditor(card){
-  if(card.querySelector('[data-v144-preset-editor]'))return;
-  const form=document.createElement('section');form.className='tve-v144-preset-editor';form.hidden=true;form.setAttribute('data-v144-preset-editor','');
-  form.innerHTML=`<div class="section-label">モーションプリセット編集・上書き保存</div><p class="help" data-v144-preset-source></p><div class="tve-v144-preset-editor-grid"><div class="field"><label>プリセット名</label><input type="text" maxlength="40" data-v144-preset-name></div><div class="field"><label>カテゴリ</label><select data-v144-preset-category>${Object.entries(CATEGORIES).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></div><div class="field"><label>タグ（カンマ区切り・最大8件）</label><input type="text" maxlength="220" data-v144-preset-tags placeholder="例：smooth, title, intro"></div><label class="tve-v143-fav-filter"><input type="checkbox" data-v144-preset-favorite> お気に入り</label></div><div class="tve-v144-preset-actions"><button type="button" class="primary-btn small" data-v144-preset-overwrite>選択クリップのモーションで上書き保存</button><button type="button" class="subtle-btn small" data-v144-preset-cancel>キャンセル</button></div><p class="help">プリセットIDは維持し、現在の上書き元クリップのキーフレーム・エフェクト要件と上記メタデータを同一履歴で保存します。</p>`;
-  const list=card.querySelector('[data-v143-preset-list]');if(list)list.insertAdjacentElement('afterend',form);else card.append(form);
- }
- function attach(){
-  const host=document.getElementById('timelineExtensionKeyframesContent'),editor=host?.querySelector('.tve-kf-editor');if(!editor)return;
-  const tools=editor.querySelector('.tve-v29143-tools');
-  attachPresetEditor(tools||editor);
-  if(tveProjectKeyframeSelectedElements().length>1)attachSync(editor,tools);else attachPreview(editor);
-  const card=tools||editor;
-  const rows=card.querySelector('[data-v143-preset-list]');if(rows){
-   rows.querySelectorAll('[data-v143-preset-row]').forEach(row=>{
-    if(row.querySelector('[data-v144-preset-edit]'))return;
-    const id=row.getAttribute('data-v143-preset-row'),del=row.querySelector('[data-v143-preset-delete]');if(del){const button=document.createElement('button');button.type='button';button.className='subtle-btn small';button.textContent='編集';button.setAttribute('data-v144-preset-edit',id);button.setAttribute('aria-label','選択クリップのモーションでプリセットを編集');del.insertAdjacentElement('beforebegin',button)}
-   });
-  }
- }
- // Ensure every newly rendered preset row also receives the overwrite editor action.
- if(typeof tveV29143RenderPresetList==='function'){
-  const priorList=tveV29143RenderPresetList;
-  tveV29143RenderPresetList=function(card){priorList.apply(this,arguments);try{attach()}catch(error){console.warn('V2.9.145 preset UI attach:',error)}};
- }
- const priorRender=renderProjectKeyframePanel;
- renderProjectKeyframePanel=function(){const result=priorRender.apply(this,arguments);try{attach()}catch(error){console.warn('V2.9.145 UI attach:',error)}return result};
- const priorUI=window.TextVideoEditerProjectKeyframeUI||{};
- window.TextVideoEditerProjectKeyframeUI=Object.freeze({...priorUI,version:'1.3.0',render:renderProjectKeyframePanel});
- document.addEventListener('input',event=>{
-  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host||!event.target.matches('[data-v144-preview-frame]'))return;
-  const element=tveProjectKeyframeSelectedElements()[0],property=String(host.querySelector('#tveProjectKfProperty')?.value||tveProjectKeyframeUiState.property||'');if(!element||!property)return;
-  const frame=Math.max(0,Math.min(durationOf(element)-1,Math.trunc(Number(event.target.value)||0)));
-  tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(element.id),property,frame};
-  const frameInput=host.querySelector('#tveProjectKfFrame');if(frameInput)frameInput.value=String(frame);
-  const valueInput=host.querySelector('#tveProjectKfValue');if(valueInput){const v=readPath(K.applyToElement(element,frame,{durationFrames:durationOf(element)}),property);if(Number.isFinite(Number(v)))valueInput.value=String(v)}
-  updatePreview(host.querySelector('.tve-v144-preview'),element,property,frame);
- });
- document.addEventListener('change',event=>{
-  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
-  if(event.target.matches('#tveProjectKfProperty')){const e=tveProjectKeyframeSelectedElements()[0];if(e){tveProjectKeyframeUiState={...tveProjectKeyframeUiState,property:String(event.target.value)};const editor=host.querySelector('.tve-kf-editor');if(editor)attachPreview(editor)}}
- });
- document.addEventListener('click',event=>{
-  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
-  const edit=event.target.closest('[data-v144-preset-edit]');
-  if(edit){
-   try{const id=String(edit.getAttribute('data-v144-preset-edit')),item=tveProjectKeyframeSavedPresets().find(row=>row.id===id),source=tveProjectKeyframeSelectedElements()[0];if(!item)throw new Error('プリセットが見つかりません');if(!source)throw new Error('上書き元クリップを選択してください');const card=host.querySelector('.tve-v29143-tools')||host.querySelector('.tve-kf-editor');setPresetEditForm(card,item,source);card?.querySelector('[data-v144-preset-editor]')?.scrollIntoView?.({block:'nearest',behavior:'smooth'});}catch(error){toast('プリセットを編集できません：'+String(error?.message||error))}return;
-  }
-  if(event.target.closest('[data-v144-preset-cancel]')){presetEditState=null;const form=host.querySelector('[data-v144-preset-editor]');if(form)form.hidden=true;return;}
-  if(event.target.closest('[data-v144-preset-overwrite]')){
-   try{
-    if(!presetEditState)throw new Error('編集するプリセットが選択されていません');
-    const source=state.project?.elements?.find(item=>String(item.id)===presetEditState.sourceElementId);if(!source)throw new Error('上書き元クリップがプロジェクトにありません');
-    const form=host.querySelector('[data-v144-preset-editor]');const draft={name:form.querySelector('[data-v144-preset-name]').value,category:form.querySelector('[data-v144-preset-category]').value,tags:form.querySelector('[data-v144-preset-tags]').value,favorite:form.querySelector('[data-v144-preset-favorite]').checked};
-    const current=tveProjectKeyframeSavedPresets(),next=buildPresetOverwrite(current,presetEditState.id,source,draft);
-    if(commit('モーションプリセットを上書き保存',project=>{project.projectSettings=project.projectSettings||{};project.projectSettings.keyframeMotionPresets=next;})){presetEditState=null;toast('モーションプリセットを上書き保存しました');renderProjectKeyframePanel(selected());}
-   }catch(error){toast('プリセットを上書きできません：'+String(error?.message||error))}return;
-  }
-  if(event.target.closest('[data-v144-motion-sync]')){
-   try{
-    const elements=tveProjectKeyframeSelectedElements(),sourceId=String(host.querySelector('#tveV29144SyncSource')?.value||''),property=String(host.querySelector('#tveV29144SyncProperty')?.value||'');
-    const updates=buildSynchronizedContracts(elements,sourceId,property);
-    if(tveV29143CommitUpdates('複数クリップのモーション時刻を同期',updates)){toast(`${updates.length}件のクリップで${property}のキーフレーム時刻を同期しました`);renderProjectKeyframePanel(selected());}
-   }catch(error){toast('モーションを同期できません：'+String(error?.message||error))}return;
-  }
- });
- const diagnostics={
-  version:'2.9.145',buildSynchronizedContracts,buildPresetOverwrite,previewState,makeCurvePath,
-  selfTest(){
-   const checks=[],check=(name,fn)=>{try{checks.push({name,passed:fn()===true})}catch(error){checks.push({name,passed:false,error:String(error?.message||error)})}};
-   const mk=(id,duration,frames,values)=>({id,name:id,type:'video',timing:{timelineStart:0,duration:duration/30},transform:{x:0,y:0,width:100,height:100,rotation:0,opacity:1},style:{},effects:{cutEdit:[]},animationContract:{version:1,channels:[{id:`${id}-x`,property:'transform.x',interpolation:'bezier',keyframes:frames.map((f,i)=>({id:`${id}-k${i}`,frame:f,value:values[i],interpolation:'bezier',easing:{x1:.2,y1:.1,x2:.8,y2:.9}}))}]}});
-   check('multi-clip sync maps source key phases proportionally',()=>{const a=mk('a',31,[0,15,30],[0,50,100]),b=mk('b',61,[0,30,60],[5,25,45]);const rows=buildSynchronizedContracts([a,b],'a','transform.x');return rows[1].contract.channels[0].keyframes.map(k=>k.frame).join(',')==='0,30,60'});
-   check('multi-clip sync samples and preserves each target current values',()=>{const a=mk('a',31,[0,15,30],[0,50,100]),b=mk('b',61,[0,60],[10,70]);const rows=buildSynchronizedContracts([a,b],'a','transform.x'),vals=rows[1].contract.channels[0].keyframes.map(k=>k.value);return vals[0]===10&&Math.abs(vals[1]-40)<1e-3&&vals[2]===70});
-   check('multi-clip sync leaves source documents immutable',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',61,[0,60],[10,70]),before=JSON.stringify([a,b]);buildSynchronizedContracts([a,b],'a','transform.x');return before===JSON.stringify([a,b])});
-   check('multi-clip sync rejects target frame collisions atomically',()=>{const a=mk('a',31,[0,1,30],[0,20,100]),b=mk('b',2,[0,1],[10,20]);try{buildSynchronizedContracts([a,b],'a','transform.x');return false}catch{return true}});
-   check('multi-clip sync rejects missing source channel',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',31,[0,30],[1,2]);try{buildSynchronizedContracts([a,b],'b','transform.y');return false}catch{return true}});
-   check('multi-clip sync rejects single-key source lane',()=>{const a=mk('a',31,[0],[1]),b=mk('b',31,[0,30],[1,2]);try{buildSynchronizedContracts([a,b],'a','transform.x');return false}catch{return true}});
-   check('multi-clip sync preserves unrelated animation channels',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',61,[0,60],[10,70]);b.animationContract.channels.push({id:'rotation',property:'transform.rotation',keyframes:[{frame:0,value:0},{frame:60,value:90}]});const rows=buildSynchronizedContracts([a,b],'a','transform.x');return rows[1].contract.channels.some(c=>c.property==='transform.rotation')});
-   check('multi-clip sync retains interpolation and Bezier easing metadata',()=>{const a=mk('a',31,[0,30],[0,100]),b=mk('b',61,[0,60],[1,2]),rows=buildSynchronizedContracts([a,b],'a','transform.x'),key=rows[1].contract.channels[0].keyframes[0];return key.interpolation==='bezier'&&key.easing.x1===.2&&key.easing.x2===.8});
-   check('preset overwrite keeps stable id and updates metadata/contract',()=>{const old=[{id:'keep-id',name:'Old',category:'custom',favorite:false,tags:[],animationContract:{version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:0}]}]}}],source=mk('src',31,[0,30],[3,9]),next=buildPresetOverwrite(old,'keep-id',source,{name:'New',category:'intro',favorite:true,tags:'soft, title'});return next[0].id==='keep-id'&&next[0].name==='New'&&next[0].category==='intro'&&next[0].favorite&&next[0].tags.join(',')==='soft,title'});
-   check('preset overwrite rejects duplicate names case-insensitively',()=>{const old=[{id:'a',name:'One'},{id:'b',name:'Two'}],source=mk('src',31,[0,30],[3,9]);try{buildPresetOverwrite(old,'a',source,{name:'two'});return false}catch{return true}});
-   check('preset overwrite keeps current preset slot usable at item limit',()=>{const old=Array.from({length:24},(_,i)=>({id:`p${i}`,name:`Preset ${i}`})),source=mk('src',31,[0,30],[3,9]);return buildPresetOverwrite(old,'p0',source,{name:'Rewritten'}).length===24});
-   check('preset overwrite enforces effect references',()=>{const source=mk('src',31,[0,30],[3,9]);source.effects.cutEdit=[];source.animationContract.channels.push({property:'effects.cutEdit[0].parameters.radius',keyframes:[{frame:0,value:0},{frame:30,value:12}]});try{buildPresetOverwrite([{id:'p',name:'P'}],'p',source,{name:'P'});return false}catch{return true}});
-   check('preset overwrite keeps source project and prior presets immutable',()=>{const old=[{id:'p',name:'P',category:'custom',animationContract:{version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:1}]}]}}],source=mk('src',31,[0,30],[3,9]),before=JSON.stringify([old,source]);buildPresetOverwrite(old,'p',source,{name:'P2'});return JSON.stringify([old,source])===before});
-   check('preview evaluation uses shared keyframe evaluator with absolute frame mapping',()=>{const a=mk('preview',31,[0,30],[0,100]);a.timing.timelineStart=2;const p=previewState(a,'transform.x',15);if(!(p.frame===15&&p.absoluteFrame===75&&Number.isFinite(p.value)&&Math.abs(p.value-50)<1e-3))throw new Error(JSON.stringify({frame:p.frame,absoluteFrame:p.absoluteFrame,value:p.value,duration:p.duration,rate:tveProjectKeyframeRate()}));return true});
-   check('preview curve path is deterministic and non-empty',()=>{const a=mk('curve',31,[0,30],[0,100]);const x=makeCurvePath(a,'transform.x'),y=makeCurvePath(a,'transform.x');return x.length>10&&x===y});
-   check('frame-plan parity matches direct transform and effect evaluation',()=>{const e=mk('parity',31,[0,30],[0,100]);e.frameTiming={startFrame:10,durationFrames:31};e.effects.cutEdit=[{type:'blur',parameters:{radius:0}}];e.animationContract.channels.push({id:'fx',property:'effects.cutEdit[0].parameters.radius',keyframes:[{frame:0,value:0},{frame:30,value:12}]});for(let f=10;f<=40;f++){const a=K.applyToElement(e,f-10,{durationFrames:31}),b=K.evaluateDocument({elements:[e]},f)[0];if(!b.active||a.transform.x!==b.transform.x||a.effects.cutEdit[0].parameters.radius!==b.effects.cutEdit[0].parameters.radius)return false;}return true});
-   check('frame-plan parity matches audio volume and pan evaluation',()=>{const e={id:'audio-parity',type:'audio',timing:{duration:31/30},frameTiming:{startFrame:0,durationFrames:31},transform:{},style:{volume:1,pan:0},effects:{},animationContract:{version:1,channels:[{id:'v',property:'style.volume',keyframes:[{frame:0,value:1},{frame:30,value:.2}]},{id:'p',property:'style.pan',keyframes:[{frame:0,value:-1},{frame:30,value:1}]}]}};for(let f=0;f<=30;f++){const a=K.applyToElement(e,f,{durationFrames:31}),b=K.evaluateDocument({elements:[e]},f)[0];if(!b.active||Math.abs(a.style.volume-b.style.volume)>1e-9||Math.abs(a.style.pan-b.style.pan)>1e-9)return false;}return true});
-   check('DB_VERSION remains 11',()=>typeof DB_VERSION==='number'&&DB_VERSION===11);
-   return {passed:checks.filter(row=>row.passed).length,total:checks.length,checks};
-  }
- };
- window.TextVideoEditerV29144Diagnostics=Object.freeze(diagnostics);
- try{if(document.readyState!=='loading')attach();else document.addEventListener('DOMContentLoaded',attach,{once:true})}catch(error){console.warn('V2.9.145 initial attach skipped:',error)}
-})();
+(()=>{const registry=window.__tveScopedMotionInstallers;const install=registry?.v29144;if(registry)delete registry.v29144;if(typeof install==='function')install();})();
 </script>
 <!-- V2.9.145: add curve-driven project preview scrubbing through the shared frame renderer, normalized multi-clip motion-time synchronization that preserves per-clip values, and ID-stable motion-preset overwrite editing; DB_VERSION 11 unchanged. -->
 
@@ -31486,249 +31746,7 @@ ${output}
 @media(max-width:620px){.tve-v145-transport{grid-template-columns:1fr auto}.tve-v145-transport select{grid-column:1/-1}.tve-v145-folder-row{grid-template-columns:1fr auto}.tve-v145-folder-row select{grid-column:1}.tve-v145-folder-row button{grid-column:2;grid-row:2}}
 </style>
 <script id="tve-v29145-motion-workflow-runtime">
-(()=>{
- 'use strict';
- if(window.__tveV29145Installed)return;window.__tveV29145Installed=true;
- const K=window.TextVideoEditerKeyframeEngine;
- if(!K) return;
- const clone=value=>JSON.parse(JSON.stringify(value??null));
- const allowedModes=new Set(['loop','pingpong','once']);
- const state145={curvePaths:new Set(),folderFilter:'all',preview:null,drag:null,curveCache:new Map(),lastRender:0};
- window.TextVideoEditerV29145State=state145;
- const maxCurveCache=64,maxVisibleMarkers=240,maxChannels=6;
- const pathCacheKey=(element,property)=>{
-  const ch=element?.animationContract?.channels?.find(row=>row.property===property);if(!ch)return `${element?.id}|${property}|none`;
-  const frames=ch.keyframes||[],sig=frames.map(k=>`${k.frame}:${Number(k.value).toPrecision(9)}:${k.interpolation||''}`).join(';');
-  return `${element.id}|${property}|${tveProjectKeyframeDuration(element)}|${sig}`;
- };
- function cacheGet(key){if(!state145.curveCache.has(key))return null;const value=state145.curveCache.get(key);state145.curveCache.delete(key);state145.curveCache.set(key,value);return value;}
- function cacheSet(key,value){state145.curveCache.set(key,value);while(state145.curveCache.size>maxCurveCache)state145.curveCache.delete(state145.curveCache.keys().next().value);}
- function readPath(obj,path){return typeof tveProjectKeyframeReadPath==='function'?tveProjectKeyframeReadPath(obj,path):String(path).split('.').reduce((v,k)=>v?.[k],obj);}
- function duration(element){return Math.max(1,Number(tveProjectKeyframeDuration(element))||1);}
- function safeFolderPath(value){
-  const raw=String(value||'').trim().replace(/\\/g,'/');if(!raw)return '';
-  const parts=raw.split('/').map(x=>x.trim());
-  if(parts.length>3||parts.some(x=>!x||x==='.'||x==='..'||x.length>24||/[\u0000-\u001f\u007f]/.test(x)))throw new TypeError('フォルダー名は1〜24文字、階層は3段までです');
-  return parts.join('/');
- }
- function folderAncestors(path){const parts=safeFolderPath(path).split('/').filter(Boolean),out=[];for(let i=1;i<=parts.length;i++)out.push(parts.slice(0,i).join('/'));return out;}
- function getFolders(project=state.project){
-  const raw=Array.isArray(project?.projectSettings?.keyframePresetFolders)?project.projectSettings.keyframePresetFolders:[];
-  const set=new Set();for(const path of raw){try{for(const ancestor of folderAncestors(path))set.add(ancestor)}catch{}}
-  const presets=Array.isArray(project?.projectSettings?.keyframeMotionPresets)?project.projectSettings.keyframeMotionPresets:[];
-  for(const item of presets){try{for(const ancestor of folderAncestors(item?.folderPath))set.add(ancestor)}catch{}}
-  return [...set].sort((a,b)=>a.localeCompare(b,'ja'));
- }
- // Extend the existing sanitized preset reader without allowing folder metadata to bypass its contract checks.
- const priorSaved=tveProjectKeyframeSavedPresets;
- if(typeof priorSaved==='function'){
-  tveProjectKeyframeSavedPresets=function(project=state.project){
-   const safe=priorSaved(project),raw=Array.isArray(project?.projectSettings?.keyframeMotionPresets)?project.projectSettings.keyframeMotionPresets:[],byId=new Map(raw.map(row=>[String(row?.id||''),row]));
-   return safe.map(item=>{let folderPath='';try{folderPath=safeFolderPath(byId.get(String(item.id))?.folderPath||'')}catch{}return {...item,folderPath};});
-  };
- }
- function commitFolderMutation(label,mutator){
-  return commit(label,project=>{project.projectSettings=project.projectSettings||{};mutator(project.projectSettings,project);});
- }
- function folderTreeMarkup(paths,active){
-  const all=['all',...paths];return all.map(path=>path==='all'?`<span class="tve-v145-folder-chip"><button type="button" class="subtle-btn small" data-v145-folder-filter="all" aria-pressed="${active==='all'}">すべて</button></span>`:`<span class="tve-v145-folder-chip"><button type="button" class="subtle-btn small" data-v145-folder-filter="${escapeAttr(path)}" aria-pressed="${active===path}">${escapeHtml(path)}</button><button type="button" class="subtle-btn small" data-v145-delete-folder="${escapeAttr(path)}" title="空のフォルダーを削除" aria-label="${escapeAttr(path)} を削除">×</button></span>`).join('');
- }
- function renderFolderManager(editor){
-  const host=editor.querySelector('.tve-v145-folder-manager');if(!host)return;
-  const presets=tveProjectKeyframeSavedPresets(),folders=getFolders(),rows=presets.filter(item=>state145.folderFilter==='all'||item.folderPath===state145.folderFilter||item.folderPath.startsWith(state145.folderFilter+'/'));
-  const folderOptions=['',...folders].map(path=>`<option value="${escapeAttr(path)}">${path?escapeHtml(path):'未分類'}</option>`).join('');
-  host.querySelector('[data-v145-folder-tree]').innerHTML=folderTreeMarkup(folders,state145.folderFilter);
-  host.querySelector('[data-v145-folder-rows]').innerHTML=rows.map(item=>`<div class="tve-v145-folder-row" data-v145-folder-row="${escapeAttr(item.id)}"><strong title="${escapeAttr(item.name)}">${escapeHtml(item.name)}</strong><select aria-label="${escapeAttr(item.name)} のフォルダー" data-v145-preset-folder="${escapeAttr(item.id)}">${folderOptions.replace(`value="${escapeAttr(item.folderPath||'')}"`,`value="${escapeAttr(item.folderPath||'')}" selected`)}</select><button type="button" class="subtle-btn small" data-v145-move-preset="${escapeAttr(item.id)}">移動</button></div>`).join('')||'<div class="tve-v145-folder-note">このフォルダーにプリセットはありません。</div>';
- }
- function ensureFolderManager(editor){
-  let host=editor.querySelector('.tve-v145-folder-manager');if(host)return host;
-  host=document.createElement('section');host.className='tve-kf-card tve-v145-folder-manager';
-  host.innerHTML=`<div class="tve-v145-suite-head"><strong>モーションプリセット・フォルダー</strong><span class="help">プロジェクト内で整理</span></div><div class="tve-v145-folder-create"><div class="field"><label>新しいフォルダー（階層は / 区切り・最大3段）</label><input type="text" maxlength="80" data-v145-folder-name placeholder="例：タイトル / オープニング"></div><button type="button" class="primary-btn small" data-v145-add-folder>フォルダー作成</button></div><div class="tve-v145-folder-tree" data-v145-folder-tree></div><div class="tve-v145-folder-rows" data-v145-folder-rows></div><div class="tve-v145-folder-actions"><button type="button" class="subtle-btn small" data-v145-folder-export>フォルダー付きJSONを書き出し</button><label class="subtle-btn small" style="display:inline-flex;align-items:center;gap:5px">JSONを読み込む<input type="file" accept="application/json,.json" data-v145-folder-import hidden></label></div><div class="tve-v145-folder-note">フォルダーとプリセットの分類はプロジェクト設定に保存します。JSON読込は既存プリセットへ追加し、重複名・不正パス・不正キーを拒否します。</div>`;
-  const tools=editor.querySelector('.tve-v29143-tools'),preview=editor.querySelector('.tve-v145-motion-suite')||editor.querySelector('.tve-v144-preview');
-  if(preview)preview.insertAdjacentElement('afterend',host);else if(tools)tools.insertAdjacentElement('afterend',host);else editor.append(host);
-  return host;
- }
- function normalizePortableContract(raw){
-  if(!raw||typeof raw!=='object'||!Array.isArray(raw.channels)||raw.channels.length<1||raw.channels.length>32)throw new TypeError('プリセットのチャンネル数が不正です');
-  const allowed=/^(transform\.(x|y|width|height|rotation|opacity)|style\.(fontSize|volume|pan)|effects\.cutEdit\[\d{1,3}\]\.parameters\.[A-Za-z][A-Za-z0-9_-]{0,63})$/;
-  const contract=K.normalizeContract(raw);let count=0;
-  for(const channel of contract.channels){if(!allowed.test(String(channel.property||'')))throw new TypeError(`許可されていないチャンネルです：${channel.property}`);count+=channel.keyframes.length;if(!Array.isArray(channel.keyframes)||channel.keyframes.length<1)throw new TypeError('キーフレームがありません');}
-  if(count>500)throw new RangeError('プリセットのキー数は500件までです');
-  const checked=K.validateContract(contract,{durationFrames:180000});if(!checked.valid)throw new TypeError(checked.errors.join(' / '));return checked.contract;
- }
- function exportFolderBundle(){
-  const presets=tveProjectKeyframeSavedPresets(),folders=getFolders();
-  if(!presets.length)throw new Error('書き出すプリセットがありません');
-  const payload={schema:'TextVideoEditer.MotionPresetBundle',version:2,application:'TextVideoEditer',applicationVersion:'2.9.148',exportedAt:new Date().toISOString(),folders,presets:presets.map(item=>({name:item.name,sourceType:item.sourceType,category:item.category,favorite:item.favorite,tags:item.tags,folderPath:item.folderPath||'',animationContract:item.animationContract,effectRequirements:item.effectRequirements||[]}))};
-  const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='TextVideoEditer_MotionPresets_V2.9.148.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);return payload;
- }
- async function importFolderBundle(file){
-  if(!file)throw new Error('JSONファイルを選択してください');if(file.size>262144)throw new RangeError('JSONは256KBまでです');
-  const raw=JSON.parse(await file.text());if(!raw||raw.schema!=='TextVideoEditer.MotionPresetBundle'||raw.version!==2||!Array.isArray(raw.presets)||raw.presets.length>24||(raw.folders!==undefined&&!Array.isArray(raw.folders)))throw new TypeError('V2モーションプリセットJSONではありません');
-  const existing=tveProjectKeyframeSavedPresets(),names=new Set(existing.map(item=>item.name.toLocaleLowerCase())),incoming=[];
-  const folders=new Set(getFolders());for(const item of raw.folders||[]){for(const p of folderAncestors(item))folders.add(p)}if(folders.size>80)throw new RangeError('フォルダーは80件までです');
-  for(const item of raw.presets){
-   const name=String(item?.name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)throw new TypeError('プリセット名がありません');if(names.has(name.toLocaleLowerCase()))throw new Error(`同名のプリセットがあります：${name}`);names.add(name.toLocaleLowerCase());
-   const folderPath=safeFolderPath(item.folderPath||'');for(const p of folderAncestors(folderPath))folders.add(p);
-   const contract=normalizePortableContract(item.animationContract);
-   const effectRequirements=Array.isArray(item.effectRequirements)?item.effectRequirements.slice(0,32).map(row=>{if(!row||!/^effects\.cutEdit\[\d{1,3}\]\.parameters\.[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(String(row.path||'')))throw new TypeError('エフェクト要件が不正です');return {path:String(row.path),effectType:String(row.effectType||'').slice(0,40)}}):[];
-   incoming.push({id:uid('motion-preset'),name,sourceType:String(item.sourceType||'any').slice(0,20),category:['intro','outro','loop','title','audio','custom'].includes(item.category)?item.category:'custom',favorite:item.favorite===true,tags:[...new Set((Array.isArray(item.tags)?item.tags:[]).map(x=>String(x).trim().slice(0,24)).filter(Boolean))].slice(0,8),folderPath,effectRequirements,animationContract:contract});
-  }
-  if(existing.length+incoming.length>24)throw new RangeError('読み込み後のプリセットは24件を超えます');
-  const ok=commitFolderMutation('モーションプリセットとフォルダーを読み込み',(settings)=>{settings.keyframeMotionPresets=[...(settings.keyframeMotionPresets||[]),...incoming];settings.keyframePresetFolders=[...folders].sort((a,b)=>a.localeCompare(b,'ja'));});
-  if(!ok)throw new Error('プロジェクトへの保存に失敗しました');return incoming.length;
- }
- function ensureCurveCard(editor){
-  let card=editor.querySelector('.tve-v145-motion-suite');if(card)return card;
-  card=document.createElement('section');card.className='tve-kf-card tve-v145-motion-suite';
-  card.innerHTML=`<div class="tve-v145-suite-head"><strong>マルチチャンネル・カーブエディター</strong><span class="help">キーを直接ドラッグ編集</span></div><div class="tve-v145-channel-picks" data-v145-channel-picks></div><div class="tve-v145-lanes" data-v145-lanes></div><div class="tve-v145-transport"><select data-v145-preview-mode aria-label="プレビュー再生モード"><option value="loop">ループ</option><option value="pingpong">往復</option><option value="once">1回再生</option></select><button type="button" class="primary-btn small" data-v145-preview-play>▶ モーション再生</button><span class="help" data-v145-play-status>停止中</span></div><p class="help">キーをドラッグするとフレーム位置と値を同時に編集します。複数キーを選択してからドラッグすると、間隔と値の相対差を維持して移動します。プレビュー再生はプロジェクトの再生位置・保存データを変更しません。</p>`;
-  const preview=editor.querySelector('.tve-v144-preview'),tools=editor.querySelector('.tve-v29143-tools');if(preview)preview.insertAdjacentElement('afterend',card);else if(tools)tools.insertAdjacentElement('afterend',card);else editor.append(card);return card;
- }
- function curveData(element,property){
-  const key=pathCacheKey(element,property),cached=cacheGet(key);if(cached)return cached;
-  const durationFrames=duration(element),channel=element.animationContract?.channels?.find(row=>row.property===property);if(!channel||!channel.keyframes?.length)return null;
-  const keys=[...channel.keyframes].sort((a,b)=>a.frame-b.frame),values=keys.map(k=>Number(k.value)).filter(Number.isFinite);if(!values.length)return null;
-  let min=Math.min(...values),max=Math.max(...values);if(Math.abs(max-min)<1e-9){min-=1;max+=1;}else{const pad=(max-min)*.08;min-=pad;max+=pad;}
-  const width=600,height=72,padX=8,padY=7,innerW=width-padX*2,innerH=height-padY*2;
-  const totalKeys=(element.animationContract?.channels||[]).reduce((n,c)=>n+(c.keyframes?.length||0),0),sampleCount=Math.min(120,Math.max(24,Math.ceil(durationFrames/(totalKeys>1000?60:20))));
-  const points=[];for(let i=0;i<=sampleCount;i++){const frame=Math.round(i/ sampleCount*(durationFrames-1));const result=K.applyToElement(element,frame,{durationFrames});const value=Number(readPath(result,property));if(Number.isFinite(value)){const x=padX+(frame/Math.max(1,durationFrames-1))*innerW,y=padY+(1-(value-min)/(max-min))*innerH;points.push({frame,value,x,y});}}
-  const path=points.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
-  const stride=keys.length>maxVisibleMarkers?Math.ceil(keys.length/maxVisibleMarkers):1,markers=keys.filter((k,i)=>i===0||i===keys.length-1||i%stride===0).map(k=>({frame:k.frame,value:k.value,x:padX+(k.frame/Math.max(1,durationFrames-1))*innerW,y:padY+(1-(Number(k.value)-min)/(max-min))*innerH}));
-  const result={path,min,max,width,height,durationFrames,markers,keyCount:keys.length,hiddenMarkers:Math.max(0,keys.length-markers.length)};cacheSet(key,result);return result;
- }
- function currentCurvePaths(element){
-  const allowed=new Set(tveProjectKeyframeProps(element).map(spec=>spec.path)),channels=(element.animationContract?.channels||[]).filter(ch=>allowed.has(ch.property)&&ch.keyframes?.length);
-  if(!state145.curvePaths.size)channels.slice(0,Math.min(3,maxChannels)).forEach(ch=>state145.curvePaths.add(ch.property));
-  for(const path of [...state145.curvePaths])if(!channels.some(ch=>ch.property===path))state145.curvePaths.delete(path);
-  return channels;
- }
- function renderCurves(card,element){
-  const channels=currentCurvePaths(element),picks=card.querySelector('[data-v145-channel-picks]'),lanes=card.querySelector('[data-v145-lanes]');
-  picks.innerHTML=channels.map(ch=>{const spec=tveProjectKeyframeProps(element).find(s=>s.path===ch.property);return `<label class="tve-v145-channel-pick"><input type="checkbox" data-v145-curve-path="${escapeAttr(ch.property)}" ${state145.curvePaths.has(ch.property)?'checked':''}><span>${escapeHtml(spec?.label||ch.property)}</span><small>${ch.keyframes.length}</small></label>`}).join('')||'<span class="help">表示できるキーフレームチャンネルがありません。</span>';
-  const active=channels.filter(ch=>state145.curvePaths.has(ch.property)).slice(0,maxChannels);
-  lanes.innerHTML=active.map(channel=>{
-   const spec=tveProjectKeyframeProps(element).find(s=>s.path===channel.property),data=curveData(element,channel.property);if(!data)return '';
-   const marks=data.markers.map(marker=>`<circle class="key-point ${(tveProjectKeyframeUiState.selectedFrames||[]).includes(marker.frame)&&tveProjectKeyframeUiState.property===channel.property?'is-selected':''}" cx="${marker.x.toFixed(2)}" cy="${marker.y.toFixed(2)}" r="4.5" tabindex="0" role="slider" aria-label="${escapeAttr(spec?.label||channel.property)} ${marker.frame}フレーム" data-v145-key-point data-property="${escapeAttr(channel.property)}" data-frame="${marker.frame}" data-value="${marker.value}"/>`).join('');
-   return `<div class="tve-v145-lane"><div class="tve-v145-lane-head"><strong>${escapeHtml(spec?.label||channel.property)}</strong><span class="help">${data.keyCount} keys${data.hiddenMarkers?` · 表示 ${data.markers.length}点` : ''}</span></div><svg viewBox="0 0 ${data.width} ${data.height}" data-v145-curve data-property="${escapeAttr(channel.property)}" data-min="${data.min}" data-max="${data.max}" data-duration="${data.durationFrames}" aria-label="${escapeAttr(spec?.label||channel.property)} のカーブ"><path class="axis" d="M8 7V65H592"/><path class="curve" d="${data.path}"/>${marks}</svg></div>`;
-  }).join('')||'<div class="help">上のチャンネルを選択するとカーブを表示します。</div>';
- }
- function attachEditor(){
-  const host=document.getElementById('timelineExtensionKeyframesContent'),editor=host?.querySelector('.tve-kf-editor');if(!editor)return;
-  const selected=typeof tveProjectKeyframeSelectedElements==='function'?tveProjectKeyframeSelectedElements():[];
-  if(state145.preview&&(!selected.length||state145.preview.elementId!==String(selected[0]?.id||'')))stopPreview();
-  const manager=ensureFolderManager(editor);renderFolderManager(editor);
-  if(selected.length===1){const card=ensureCurveCard(editor);renderCurves(card,selected[0]);attachTransport(card,selected[0]);}
-  else{const card=editor.querySelector('.tve-v145-motion-suite');if(card)card.remove();stopPreview();}
-  applyPresetFolderFilter(editor);
- }
- function applyPresetFolderFilter(editor){
-  const tools=editor.querySelector('.tve-v29143-tools'),filter=state145.folderFilter;if(!tools)return;
-  tools.querySelectorAll('[data-v143-preset-row]').forEach(row=>{const id=row.getAttribute('data-v143-preset-row'),item=tveProjectKeyframeSavedPresets().find(p=>p.id===id);row.hidden=filter!=='all'&&!(item?.folderPath===filter||String(item?.folderPath||'').startsWith(filter+'/'));});
- }
- function attachTransport(card,element){
-  let controls=card.querySelector('.tve-v145-transport');if(!controls)return;
-  controls.dataset.elementId=String(element.id);
-  if(state145.preview&&state145.preview.elementId===String(element.id)){const btn=controls.querySelector('[data-v145-preview-play]'),status=controls.querySelector('[data-v145-play-status]');if(btn)btn.textContent='■ 停止';if(status)status.textContent=state145.preview.mode==='pingpong'?'往復再生中':state145.preview.mode==='loop'?'ループ再生中':'1回再生中';}
- }
- function stopPreview(){if(state145.preview?.raf)cancelAnimationFrame(state145.preview.raf);state145.preview=null;document.querySelectorAll('[data-v145-preview-play]').forEach(btn=>btn.textContent='▶ モーション再生');document.querySelectorAll('[data-v145-play-status]').forEach(node=>node.textContent='停止中');}
- function startPreview(card,element){
-  stopPreview();const range=document.querySelector('[data-v144-preview-frame]'),durationFrames=duration(element),rate=tveProjectKeyframeRate(),fps=Math.max(1,Number(rate.numerator)/Math.max(1,Number(rate.denominator))),mode=card.querySelector('[data-v145-preview-mode]')?.value||'loop';if(!allowedModes.has(mode))throw new TypeError('再生方式が不正です');
-  const preview={elementId:String(element.id),mode,duration:durationFrames,fps,frame:Math.max(0,Math.min(durationFrames-1,Number(range?.value)||0)),direction:1,lastTime:0,raf:0,card};state145.preview=preview;
-  const btn=card.querySelector('[data-v145-preview-play]'),status=card.querySelector('[data-v145-play-status]');btn.textContent='■ 停止';status.textContent=mode==='pingpong'?'往復再生中':mode==='loop'?'ループ再生中':'1回再生中';
-  const tick=now=>{if(state145.preview!==preview)return;if(!preview.lastTime)preview.lastTime=now;const dt=Math.min(.1,Math.max(0,(now-preview.lastTime)/1000));preview.lastTime=now;preview.frame+=dt*preview.fps*preview.direction;
-   if(mode==='loop'){if(preview.frame>=durationFrames)preview.frame%=durationFrames;}
-   else if(mode==='pingpong'){while(preview.frame>=durationFrames||preview.frame<0){if(preview.frame>=durationFrames){preview.frame=2*(durationFrames-1)-preview.frame;preview.direction=-1;}else{preview.frame=-preview.frame;preview.direction=1;}}}
-   else if(preview.frame>=durationFrames-1){preview.frame=durationFrames-1;const slider=document.querySelector('[data-v144-preview-frame]');if(slider){slider.value=String(Math.round(preview.frame));slider.dispatchEvent(new Event('input',{bubbles:true}));}stopPreview();return;}
-   const frame=Math.max(0,Math.min(durationFrames-1,Math.round(preview.frame)));if(frame!==preview.lastDrawn){preview.lastDrawn=frame;const slider=document.querySelector('[data-v144-preview-frame]');if(slider){slider.value=String(frame);slider.dispatchEvent(new Event('input',{bubbles:true}));}}
-   preview.raf=requestAnimationFrame(tick);
-  };preview.raf=requestAnimationFrame(tick);
- }
- function buildCurveDragContract(element,property,selectedFrames,clickedFrame,targetFrame,targetValue){
-  const K=window.TextVideoEditerKeyframeEngine,contract=clone(element.animationContract||{version:1,channels:[]}),channel=contract.channels.find(ch=>ch.property===property);if(!channel)throw new Error('対象カーブがありません');
-  const selected=new Set((selectedFrames||[]).map(Number).filter(Number.isSafeInteger));const moving=selected.has(clickedFrame)?selected:new Set([clickedFrame]);if(!channel.keyframes.some(k=>k.frame===clickedFrame))throw new Error('キーフレームが見つかりません');
-  const deltaFrame=targetFrame-clickedFrame,clicked=channel.keyframes.find(k=>k.frame===clickedFrame),deltaValue=Number(targetValue)-Number(clicked.value);if(!Number.isFinite(deltaValue))throw new TypeError('値が不正です');
-  const movingRows=channel.keyframes.filter(k=>moving.has(k.frame));if(movingRows.length!==moving.size)throw new Error('選択キーの一部が見つかりません');
-  const map=new Map(movingRows.map(k=>[k.frame,k.frame+deltaFrame])),occupied=new Set(channel.keyframes.filter(k=>!moving.has(k.frame)).map(k=>k.frame)),targets=[...map.values()];
-  if(targets.some(frame=>!Number.isSafeInteger(frame)||frame<0||frame>=duration(element)))throw new RangeError('移動先がクリップ範囲外です');if(new Set(targets).size!==targets.length||targets.some(frame=>occupied.has(frame)))throw new Error('移動先に既存キーがあります');
-  const spec=tveProjectKeyframeProps(element).find(s=>s.path===property);if(!spec)throw new Error('編集可能なチャンネルではありません');
-  for(const key of movingRows){const nextValue=Number(key.value)+deltaValue;if(!Number.isFinite(nextValue)||nextValue<spec.min||nextValue>spec.max)throw new RangeError(`${spec.label} の値が編集範囲外です`);key.frame=map.get(key.frame);key.value=nextValue;}
-  channel.keyframes.sort((a,b)=>a.frame-b.frame);const checked=K.validateContract(contract,{durationFrames:duration(element)});if(!checked.valid)throw new Error(checked.errors.join(' / '));return {contract:checked.contract,frames:targets.sort((a,b)=>a-b)};
- }
- function pointerDown(event){
-  const point=event.target.closest?.('[data-v145-key-point]');if(!point)return;const host=point.closest('#timelineExtensionKeyframesContent');if(!host)return;
-  const element=tveProjectKeyframeSelectedElements()[0];if(!element||String(element.id)!==String(state.project?.elements?.find(e=>String(e.id)===String(element.id))?.id))return;
-  const frame=Number(point.dataset.frame),property=String(point.dataset.property),svg=point.closest('svg'),rect=svg.getBoundingClientRect(),range=Number(svg.dataset.duration)||duration(element),min=Number(svg.dataset.min),max=Number(svg.dataset.max);
-  if(!rect.width||!rect.height)return;
-  let selected=tveProjectKeyframeUiState.property===property?[...(tveProjectKeyframeUiState.selectedFrames||[])]:[];if(event.shiftKey){selected=selected.includes(frame)?selected.filter(value=>value!==frame):[...selected,frame].sort((a,b)=>a-b);}else if(!selected.includes(frame)){selected=[frame];}tveProjectKeyframeSetSelectedFrames(selected);tveProjectKeyframeUiState={...tveProjectKeyframeUiState,property};
-  state145.drag={pointerId:event.pointerId,elementId:String(element.id),property,frame,value:Number(point.dataset.value),selectedFrames:selected,svg,rect,min,max,startX:event.clientX,startY:event.clientY,moved:false,point};
-  try{point.setPointerCapture(event.pointerId)}catch{}event.preventDefault();
- }
- function pointerMove(event){
-  const drag=state145.drag;if(!drag||drag.pointerId!==event.pointerId)return;const x=(event.clientX-drag.rect.left)/drag.rect.width*600,y=(event.clientY-drag.rect.top)/drag.rect.height*72;drag.targetFrame=Math.round(Math.max(0,Math.min(1,(x-8)/584))*(duration(getElement(drag.elementId))-1));const ratio=1-Math.max(0,Math.min(1,(y-7)/58));drag.targetValue=drag.min+ratio*(drag.max-drag.min);try{drag.point.setAttribute('cx',String(8+Math.max(0,Math.min(1,(x-8)/584))*584));drag.point.setAttribute('cy',String(7+(1-ratio)*58));}catch{}drag.moved=Math.abs(event.clientX-drag.startX)+Math.abs(event.clientY-drag.startY)>2;
- }
- function pointerUp(event){
-  const drag=state145.drag;if(!drag||drag.pointerId!==event.pointerId)return;state145.drag=null;if(!drag.moved)return;
-  try{const element=getElement(drag.elementId);if(!element)throw new Error('対象クリップが見つかりません');const built=buildCurveDragContract(element,drag.property,drag.selectedFrames,drag.frame,drag.targetFrame,drag.targetValue);if(tveCommitProjectKeyframe(element.id,built.contract,built.frames.length>1?'複数キーをカーブ編集':'カーブ上でキーを編集')){tveProjectKeyframeSetSelectedFrames(built.frames);tveProjectKeyframeUiState={...tveProjectKeyframeUiState,elementId:String(element.id),property:drag.property,frame:drag.targetFrame};toast('カーブ上のキーフレームを更新しました');renderProjectKeyframePanel(selected());}}
-  catch(error){toast('カーブを編集できません：'+String(error?.message||error));renderProjectKeyframePanel(selected());}
- }
- function moveFolder(presetId,path){const safe=safeFolderPath(path),raw=clone(state.project?.projectSettings?.keyframeMotionPresets||[]),target=raw.find(item=>String(item.id)===String(presetId));if(!target)throw new Error('プリセットが見つかりません');target.folderPath=safe;const folders=new Set(getFolders());for(const p of folderAncestors(safe))folders.add(p);const ok=commitFolderMutation('モーションプリセットをフォルダーへ移動',settings=>{settings.keyframeMotionPresets=raw;settings.keyframePresetFolders=[...folders].sort((a,b)=>a.localeCompare(b,'ja'));});if(!ok)throw new Error('フォルダー移動を保存できません');}
- function addFolder(path){const safe=safeFolderPath(path);if(!safe)throw new Error('フォルダー名を入力してください');const folders=new Set(getFolders());for(const p of folderAncestors(safe))folders.add(p);if(folders.size>80)throw new RangeError('フォルダーは80件までです');const ok=commitFolderMutation('モーションプリセットフォルダーを作成',settings=>{settings.keyframePresetFolders=[...folders].sort((a,b)=>a.localeCompare(b,'ja'));});if(!ok)throw new Error('フォルダーを保存できません');}
- function deleteFolder(path){const safe=safeFolderPath(path);if(!safe)throw new Error('フォルダーが指定されていません');const presets=tveProjectKeyframeSavedPresets();if(presets.some(item=>item.folderPath===safe||String(item.folderPath||'').startsWith(safe+'/')))throw new Error('プリセットまたは子フォルダーがあるため削除できません');const folders=getFolders().filter(item=>item!==safe);if(folders.length===getFolders().length)throw new Error('フォルダーが見つかりません');const ok=commitFolderMutation('空のモーションフォルダーを削除',settings=>{settings.keyframePresetFolders=folders;});if(!ok)throw new Error('フォルダーを削除できません');if(state145.folderFilter===safe)state145.folderFilter='all';}
- function loopFrame(frame,durationFrames,mode,direction=1){
-  if(!Number.isFinite(frame)||!Number.isSafeInteger(durationFrames)||durationFrames<1)throw new TypeError('再生フレームまたは尺が不正です');
-  if(mode==='loop')return {frame:((frame%durationFrames)+durationFrames)%durationFrames,direction};
-  if(mode==='once')return {frame:Math.max(0,Math.min(durationFrames-1,frame)),direction,done:frame>=durationFrames-1};
-  if(mode!=='pingpong')throw new TypeError('再生モードが不正です');if(durationFrames===1)return {frame:0,direction:1};let f=frame,dir=direction;while(f>durationFrames-1||f<0){if(f>durationFrames-1){f=2*(durationFrames-1)-f;dir=-1;}else{f=-f;dir=1;}}return {frame:f,direction:dir};
- }
- document.addEventListener('pointerdown',pointerDown,true);window.addEventListener('pointermove',pointerMove,true);window.addEventListener('pointerup',pointerUp,true);window.addEventListener('pointercancel',()=>{state145.drag=null},true);
- document.addEventListener('click',event=>{
-  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
-  const play=event.target.closest('[data-v145-preview-play]');if(play){const card=play.closest('.tve-v145-motion-suite'),element=tveProjectKeyframeSelectedElements()[0];if(state145.preview)stopPreview();else if(element)startPreview(card,element);return;}
-  if(event.target.closest('[data-v145-add-folder]')){try{const input=host.querySelector('[data-v145-folder-name]');addFolder(input?.value||'');input.value='';attachEditor();toast('フォルダーを作成しました')}catch(error){toast(String(error?.message||error))}return;}
-  const filter=event.target.closest('[data-v145-folder-filter]');if(filter){state145.folderFilter=String(filter.dataset.v145FolderFilter||'all');attachEditor();return;}
-  const removeFolder=event.target.closest('[data-v145-delete-folder]');if(removeFolder){try{deleteFolder(removeFolder.dataset.v145DeleteFolder);attachEditor();toast('空のフォルダーを削除しました')}catch(error){toast(String(error?.message||error))}return;}
-  const move=event.target.closest('[data-v145-move-preset]');if(move){try{const id=String(move.dataset.v145MovePreset),path=host.querySelector(`[data-v145-preset-folder="${CSS.escape(id)}"]`)?.value||'';moveFolder(id,path);attachEditor();toast('プリセットを移動しました')}catch(error){toast(String(error?.message||error))}return;}
-  if(event.target.closest('[data-v145-folder-export]')){try{const bundle=exportFolderBundle();toast(`${bundle.presets.length}件のプリセットを書き出しました`)}catch(error){toast(String(error?.message||error))}return;}
- });
- document.addEventListener('change',async event=>{
-  const host=event.target.closest?.('#timelineExtensionKeyframesContent');if(!host)return;
-  const pick=event.target.closest('[data-v145-curve-path]');if(pick){const path=String(pick.dataset.v145CurvePath);if(pick.checked){if(state145.curvePaths.size>=maxChannels){pick.checked=false;toast(`同時表示は${maxChannels}チャンネルまでです`);return;}state145.curvePaths.add(path);}else state145.curvePaths.delete(path);const editor=host.querySelector('.tve-kf-editor');const element=tveProjectKeyframeSelectedElements()[0];if(editor&&element)renderCurves(ensureCurveCard(editor),element);return;}
-  const file=event.target.closest('[data-v145-folder-import]');if(file){try{const count=await importFolderBundle(file.files?.[0]);toast(`${count}件のプリセットを読み込みました`);attachEditor()}catch(error){toast('JSONを読み込めません：'+String(error?.message||error))}finally{file.value=''}return;}
-  if(event.target.matches('[data-v145-preview-mode]')&&state145.preview){state145.preview.mode=event.target.value;}
- });
- // Re-render the new tools whenever the existing project keyframe panel is refreshed.
- const priorRender=renderProjectKeyframePanel;
- renderProjectKeyframePanel=function(){const result=priorRender.apply(this,arguments);try{attachEditor()}catch(error){console.warn('V2.9.145 motion UI attach:',error)}return result;};
- const priorPresetList=window.tveV29143RenderPresetList;
- if(typeof priorPresetList==='function')window.tveV29143RenderPresetList=function(){const result=priorPresetList.apply(this,arguments);try{const editor=document.querySelector('#timelineExtensionKeyframesContent .tve-kf-editor');if(editor)applyPresetFolderFilter(editor)}catch{}return result;};
- const previousUI=window.TextVideoEditerProjectKeyframeUI||{};
- window.TextVideoEditerProjectKeyframeUI=Object.freeze({...previousUI,version:'1.5.0',render:renderProjectKeyframePanel});
- const diagnostics={version:'2.9.145',loopFrame,validateFolderPath:safeFolderPath,folderAncestors,buildCurveDragContract,normalizePortableContract,curveCache:state145.curveCache,
-  selfTest(){
-   const checks=[],check=(name,fn)=>{try{checks.push({name,passed:fn()===true})}catch(error){checks.push({name,passed:false,error:String(error?.message||error)})}};
-   const mk=(id,frames=[0,10,20])=>({id,type:'video',timing:{duration:1},transform:{x:0,y:0,opacity:1},style:{volume:1,pan:0,fontSize:24},effects:{cutEdit:[]},animationContract:{version:1,channels:[{id:'x',property:'transform.x',keyframes:frames.map((frame,i)=>({frame,value:i*10,interpolation:'linear'}))},{id:'y',property:'transform.y',keyframes:frames.map((frame,i)=>({frame,value:i*20,interpolation:'bezier',easing:{x1:.2,y1:.1,x2:.8,y2:.9}}))}]}});
-   check('loop playback wraps at duration',()=>loopFrame(21,21,'loop').frame===0&&loopFrame(-1,21,'loop').frame===20);
-   check('ping-pong reflects at both boundaries',()=>{const a=loopFrame(22,21,'pingpong',1),b=loopFrame(-2,21,'pingpong',-1);return a.frame===18&&a.direction===-1&&b.frame===2&&b.direction===1});
-   check('once playback clamps and completes',()=>{const a=loopFrame(30,21,'once');return a.frame===20&&a.done===true});
-   check('one-frame ping-pong remains stable',()=>loopFrame(999,1,'pingpong').frame===0);
-   check('nested folder paths normalize',()=>safeFolderPath(' タイトル / オープニング ')==='タイトル/オープニング');
-   check('folder path rejects traversal and excessive nesting',()=>{let a=false,b=false;try{safeFolderPath('../x')}catch{a=true}try{safeFolderPath('a/b/c/d')}catch{b=true}return a&&b});
-   check('folder ancestors create stable tree',()=>folderAncestors('A/B/C').join('|')==='A|A/B|A/B/C');
-   check('curve drag moves grouped keys with relative spacing',()=>{const e=mk('drag',[0,10,20]),r=buildCurveDragContract(e,'transform.x',[0,10],0,2,5),keys=r.contract.channels[0].keyframes;return keys[0].frame===2&&keys[1].frame===12&&keys[0].value===5&&keys[1].value===15});
-   check('curve drag rejects occupied frames atomically',()=>{const e=mk('collision',[0,10,20]);try{buildCurveDragContract(e,'transform.x',[0],0,10,0);return false}catch{return JSON.stringify(e.animationContract.channels[0].keyframes.map(k=>k.frame))==='[0,10,20]'}});
-   check('curve drag rejects value bounds',()=>{const e=mk('bounds',[0,10,20]);try{buildCurveDragContract(e,'transform.x',[0],0,0,999999);return false}catch{return true}});
-   check('portable import rejects unsafe channel path',()=>{try{normalizePortableContract({version:1,channels:[{property:'__proto__.polluted',keyframes:[{frame:0,value:1}]}]});return false}catch{return true}});
-   check('portable import accepts safe supported channel',()=>normalizePortableContract({version:1,channels:[{property:'transform.x',keyframes:[{frame:0,value:0},{frame:10,value:10}]}]}).channels.length===1);
-   check('cache key changes when keyframe values change',()=>{const a=mk('cache'),before=pathCacheKey(a,'transform.x');a.animationContract.channels[0].keyframes[1].value=11;return before!==pathCacheKey(a,'transform.x')});
-   check('cache uses bounded LRU size and evicts oldest entry',()=>{state145.curveCache.clear();for(let i=0;i<80;i++)cacheSet('cache-'+i,{i});return state145.curveCache.size===64&&!state145.curveCache.has('cache-0')&&state145.curveCache.has('cache-79')&&maxVisibleMarkers===240&&maxChannels===6});
-   check('audio volume and pan frame-plan parity',()=>{const e={id:'audio',type:'audio',frameTiming:{startFrame:0,durationFrames:21},transform:{},style:{volume:1,pan:-1},effects:{},animationContract:{version:1,channels:[{id:'v',property:'style.volume',keyframes:[{frame:0,value:1},{frame:20,value:.25}]},{id:'p',property:'style.pan',keyframes:[{frame:0,value:-1},{frame:20,value:1}]}]}};for(let f=0;f<=20;f++){const a=K.applyToElement(e,f,{durationFrames:21}),b=K.evaluateDocument({elements:[e]},f)[0];if(!b.active||Math.abs(a.style.volume-b.style.volume)>1e-10||Math.abs(a.style.pan-b.style.pan)>1e-10)return false;}return true});
-   check('DB_VERSION remains 11',()=>DB_VERSION===11);
-   return {passed:checks.filter(row=>row.passed).length,total:checks.length,checks};
-  }
- };
- window.TextVideoEditerV29145Diagnostics=Object.freeze(diagnostics);
- try{if(document.readyState!=='loading')attachEditor();else document.addEventListener('DOMContentLoaded',attachEditor,{once:true});}catch(error){console.warn('V2.9.145 initial attach skipped:',error)}
-})();
+(()=>{const registry=window.__tveScopedMotionInstallers;const install=registry?.v29145;if(registry){delete registry.v29145;if(!Object.keys(registry).length)delete window.__tveScopedMotionInstallers;}if(typeof install==='function')install();})();
 </script>
 <!-- V2.9.145: multi-channel curve editing, loop/ping-pong preview playback, hierarchical project-scoped preset folders, portable folder bundle v2, bounded path cache, and audio frame parity diagnostics; DB_VERSION 11 unchanged. -->
 <style id="tve-v29146-style">
