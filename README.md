@@ -19,9 +19,9 @@
 - 設計資料：`設計md/` に集約済み
 - 正本：ルートの `index.html`
 - アプリ版数：V2.9.147
-- ファイルサイズ：5,287,143 bytes
-- SHA-256：`cac17c1e1bb130363d97f66d8a3d7ac2440652d43536506764476564cdd3f6d4`
-- Git blob SHA：`5c77251fe3c66dc772b2ce46e72f3d5d9848a8f4`
+- index.html：3,635,674 bytes、SHA-256：`c1661f462f49d6ddee1d2ed6ef785800e85c9975264900308794cf42eb0a8192`、Git blob：`e815d2f18e580aa272ba7796488e3c6bffc8e961`
+- 依存ファイル：mediabunny-1.65.2.gz.js（394,527 bytes）、SHA-256：`6bdc2df7a6f5a8d4ae44de44b54b10856d9f43236650c2b19c77c28dcedce5ac`
+- 必須2ファイル合計：4,030,201 bytes（旧構成比23.77%削減）
 - 初期登録コミット：`0d01a6ee2a077c403a18ad0f4ac4c1137e82ecfb`
 - DB_VERSION：11
 - 次の設計対象：V2.9.148 プレビュー変形操作
@@ -34,6 +34,7 @@ V2.9.147のソースをLibraryから取得し、HTML title・アプリ版数メ�
 /
 ├── README.md
 ├── index.html                         # 唯一の最新コード（V2.9.147）
+├── mediabunny-1.65.2.gz.js             # 動画デマルチプレクサ（gzip圧縮・遅延読込）
 └── 設計md/
     ├── 00_ドキュメント索引.md
     ├── 開発運用ルール.md
@@ -42,6 +43,10 @@ V2.9.147のソースをLibraryから取得し、HTML title・アプリ版数メ�
     ├── V2.9.148_プレビュー変形操作仕様.md
     └── V2.9.148_受入テスト計画.md
 ```
+
+## 配布・オフライン利用
+
+`index.html` と `mediabunny-1.65.2.gz.js` の2ファイルを同じフォルダーに置いてください。動画の厳密なフレーム解析が必要になった時だけ依存ライブラリを展開・実行します。CDNは使用しません。gzip展開には `DecompressionStream` 対応ブラウザーが必要です。
 
 ## 開発手順
 
