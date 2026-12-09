@@ -30885,8 +30885,16 @@ ${output}
    frame=document.createElement('iframe');frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;frame.style.cssText='position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
    const iframeReady=new Promise((resolve,reject)=>{let done=false;const timer=setTimeout(()=>{if(!done){done=true;reject(new Error('same-origin iframe timed out'))}},5000);frame.addEventListener('load',()=>{if(!done){done=true;clearTimeout(timer);resolve()}},{once:true})});
    frame.srcdoc='<!doctype html><meta charset=utf-8><title>TVE cross-context probe</title>';document.body.appendChild(frame);await iframeReady;
-   const frameOrigin=frame.contentWindow?.location?.origin||'null';const frameSameOrigin=frameOrigin===origin&&!!frame.contentWindow?.indexedDB;add(REQUIRED[1],frameSameOrigin,`iframe origin ${frameOrigin}; parent origin ${origin}`);if(!frameSameOrigin)throw new Error('second browsing context is not same-origin');
-   const childFactory=frame.contentWindow.indexedDB;
+   let frameOrigin='null',frameSameOrigin=false,childFactory=null,sameOriginProof='unavailable';
+   try{
+    const childWindow=frame.contentWindow,childDocument=childWindow?.document;
+    frameOrigin=childWindow?.location?.origin||'null';childFactory=childWindow?.indexedDB||null;
+    const documentAccessible=!!childWindow&&childDocument===frame.contentDocument;
+    const indexedDbAccessible=typeof childFactory?.open==='function';
+    frameSameOrigin=documentAccessible&&indexedDbAccessible;
+    sameOriginProof=`DOM access=${documentAccessible}; IndexedDB open=${indexedDbAccessible}`;
+   }catch(error){sameOriginProof=`same-origin access failed: ${error?.name||'Error'}`;}
+   add(REQUIRED[1],frameSameOrigin,`iframe origin ${frameOrigin}; parent origin ${origin}; ${sameOriginProof}`);if(!frameSameOrigin)throw new Error('second browsing context is not same-origin');
    const [a,b]=await Promise.all([claim(window.indexedDB,dbName,projectId,tokenA),claim(childFactory,dbName,projectId,tokenB)]);
    const oneOwner=(a.acquired!==b.acquired);add(REQUIRED[2],oneOwner,`A acquired=${a.acquired}; B acquired=${b.acquired}`);
    const winner=a.acquired?tokenA:tokenB,loser=a.acquired?tokenB:tokenA;const persisted=await readLease(window.indexedDB,dbName,projectId);add(REQUIRED[3],oneOwner&&persisted?.token===winner,'lease owner read back from shared database');

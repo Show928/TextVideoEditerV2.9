@@ -110,3 +110,8 @@ Run ID `48101593135` で、エンジン自己試験840/840、ProjectData V2実In
 コンテナ環境にPython実行環境が存在することへ依存しないよう、受入スクリプトのlocalhost静的サーバーもNode.js標準のHTTPサーバーへ置き換えた。配信対象はリポジトリ内ファイルに限定し、GET/HEAD、Content-Type、Content-Lengthを設定する。
 
 この変更はCIの起動環境を改善するものであり、WebM音声シーク・cross-context lease・実UI操作・MP4/WebM受入の合格を意味しない。変更後のBrowser acceptance再実行結果を新たな証跡として記録する。
+
+
+### 同一オリジン判定の実アクセス証明へ変更（2026-12-09）
+
+srcdocの `location.origin` 文字列だけで親と子の同一オリジンを判定すると、シリアライズ値 `null` を返す環境で偽陰性になり得る。専用lease診断では、子フレームの `document` と親側の `contentDocument` が同一オブジェクトとして取得でき、かつ子フレームのIndexedDB `open` APIへアクセスできることを確認する方式へ変更した。これは同一オリジンポリシーによる実アクセス判定であり、文字列比較だけで成功扱いにしない。その後のlease競合、所有者読戻し、stale release拒否、DB削除の各検査は従来どおり実行し、基準値は緩和しない。
