@@ -99,3 +99,14 @@ Run ID `48100652963` では、IndexedDB保存・復元、別コンテキスト7/
 Run ID `48101593135` で、エンジン自己試験840/840、ProjectData V2実IndexedDB往復、native storage、backup/restore、旧cross-tab 7/7、合成メディア4/4、Timeline 65/65、Phase 2 Motion 25/25、再読み込み後IndexedDB読み戻し、page error 0を確認した。
 
 失敗したWebMの音声先頭probeはOpusプリロールにより要求時刻が-0.007秒となり、サンプル取得できていない。probe開始を0秒に制限し、3点シークの範囲判定自体は変更しない。また、専用の同一オリジンlease試験でabout:blank iframeのoriginがnullと返ったため、親originを継承するsrcdoc文書へ変更する。
+
+
+### CI実行環境の安定化（2026-12-09）
+
+最新のBrowser acceptance Run ID `48102722251` は、`Install Chromium` ステップでOS依存パッケージをapt経由で導入中に20分のジョブ上限へ達し、Chromium起動前にcancelledとなった。アプリの受入試験は開始されておらず、合否データはない。
+
+このボトルネックを避けるため、Playwright公式のバージョン固定済みコンテナ `mcr.microsoft.com/playwright:v1.64.1-noble` を利用する。Chromiumとシステム依存関係はイメージに含まれるため、CIでは一致するPlaywright npmパッケージのみを導入し、同梱Chromiumの実在を検査してから受入スクリプトを実行する。ブラウザーの再ダウンロードとaptによる依存導入は行わない。
+
+コンテナ環境にPython実行環境が存在することへ依存しないよう、受入スクリプトのlocalhost静的サーバーもNode.js標準のHTTPサーバーへ置き換えた。配信対象はリポジトリ内ファイルに限定し、GET/HEAD、Content-Type、Content-Lengthを設定する。
+
+この変更はCIの起動環境を改善するものであり、WebM音声シーク・cross-context lease・実UI操作・MP4/WebM受入の合格を意味しない。変更後のBrowser acceptance再実行結果を新たな証跡として記録する。

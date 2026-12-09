@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
-import { spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { createServer } from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -21,6 +22,29 @@ let timelineTransformTests = null;
 let phase2MotionTests = null;
 let boot = null;
 
+const contentTypes = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".ttf": "font/ttf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2"
+};
+
 function check(id, ok, detail) {
   const entry = { id, ok: Boolean(ok), detail: String(detail || "") };
   checks.push(entry);
@@ -32,11 +56,11 @@ function findSection(report, name) {
   return (report?.sections || []).find((item) => item.name === name)?.result || null;
 }
 
-async function waitForServer(child) {
+async function waitForServer() {
   const deadline = Date.now() + 30000;
   let lastError = "";
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error("HTTP server exited with code " + child.exitCode);
+    if (!server?.listening) throw new Error("HTTP server stopped before becoming ready");
     try {
       const response = await fetch(baseUrl, { redirect: "manual" });
       if (response.ok) return;
@@ -51,11 +75,60 @@ async function waitForServer(child) {
 
 async function main() {
   await fs.mkdir(artifactDir, { recursive: true });
-  server = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], {
-    cwd: root,
-    stdio: "ignore"
+  server = createServer((request, response) => {
+    const method = String(request.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      response.writeHead(405, { "Allow": "GET, HEAD", "Content-Length": "0" });
+      response.end();
+      return;
+    }
+
+    let filePath;
+    try {
+      const pathname = decodeURIComponent(new URL(request.url || "/", baseUrl).pathname);
+      const relativePath = pathname === "/" ? "index.html" : pathname.replace(/^\\/+/, "");
+      filePath = path.resolve(root, relativePath);
+    } catch {
+      response.writeHead(400, { "Content-Length": "0" });
+      response.end();
+      return;
+    }
+
+    if (filePath !== root && !filePath.startsWith(root + path.sep)) {
+      response.writeHead(403, { "Content-Length": "0" });
+      response.end();
+      return;
+    }
+
+    fs.stat(filePath).then((fileStat) => {
+      if (!fileStat.isFile()) {
+        response.writeHead(404, { "Content-Length": "0" });
+        response.end();
+        return;
+      }
+      response.writeHead(200, {
+        "Content-Type": contentTypes[path.extname(filePath).toLowerCase()] || "application/octet-stream",
+        "Content-Length": fileStat.size,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      });
+      if (method === "HEAD") {
+        response.end();
+        return;
+      }
+      const stream = createReadStream(filePath);
+      stream.on("error", () => response.destroy());
+      stream.pipe(response);
+    }).catch(() => {
+      if (!response.headersSent) response.writeHead(404, { "Content-Length": "0" });
+      response.end();
+    });
   });
-  await waitForServer(server);
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  await waitForServer();
 
   browser = await chromium.launch({
     headless: true,
@@ -366,5 +439,5 @@ try {
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close().catch(() => {});
-  if (server && server.exitCode === null) server.kill("SIGTERM");
+  if (server?.listening) await new Promise((resolve) => server.close(resolve));
 }
