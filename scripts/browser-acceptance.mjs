@@ -86,7 +86,7 @@ async function main() {
     let filePath;
     try {
       const pathname = decodeURIComponent(new URL(request.url || "/", baseUrl).pathname);
-      const relativePath = pathname === "/" ? "index.html" : pathname.replace(/^\\/+/, "");
+      const relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
       filePath = path.resolve(root, relativePath);
     } catch {
       response.writeHead(400, { "Content-Length": "0" });
