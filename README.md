@@ -19,8 +19,8 @@
 - 運用ブランチ：`main` のみ（旧featureブランチ削除済み）
 - アプリ版数：V2.9.148
 - 正本：ルートの `index.html`
-- index.html：3,643,675 bytes
-- index.html Git blob SHA：`8ef24fe3ee2265b77b8ed094b93ee30cc1284926`
+- index.html：3,644,606 bytes
+- index.html Git blob SHA：`7f80ab02d640328d3d47aa62951c7301f38d16d4`
 - DB_VERSION：11（維持）
 - 依存ファイル：`mediabunny-1.65.2.gz.js`（394,527 bytes）
 - 依存ファイル Git blob SHA：`ac13613490d9b1b86c0edd1253637eb8332dcdff`
@@ -115,3 +115,38 @@ Run ID `48101593135` で、エンジン自己試験840/840、ProjectData V2実In
 ### 同一オリジン判定の実アクセス証明へ変更（2026-12-09）
 
 srcdocの `location.origin` 文字列だけで親と子の同一オリジンを判定すると、シリアライズ値 `null` を返す環境で偽陰性になり得る。専用lease診断では、子フレームの `document` と親側の `contentDocument` が同一オブジェクトとして取得でき、かつ子フレームのIndexedDB `open` APIへアクセスできることを確認する方式へ変更した。これは同一オリジンポリシーによる実アクセス判定であり、文字列比較だけで成功扱いにしない。その後のlease競合、所有者読戻し、stale release拒否、DB削除の各検査は従来どおり実行し、基準値は緩和しない。
+
+ 
+## 2026-12-09 4回目 Secure Context Chromium受入結果
+
+**Browser acceptance:** [Run 48262162350](https://github.com/Show928/TextVideoEditerV2.9/actions/runs/48262162350) — success  
+**Pages build / deploy:** [Run 48262161310](https://github.com/Show928/TextVideoEditerV2.9/actions/runs/48262161310) — success  
+**対象HEAD:** `ccad81cd85e25a188ab2c55a76a04a55d8678491`
+
+Playwright 1.64.1公式コンテナ、Chromium、Node.js 22、`http://127.0.0.1:4173`（Secure Context）で実行。
+
+成功した自動試験：
+- VideoExportEngine engine self-test：840/840。
+- ProjectData V2実IndexedDB roundtrip：3,710 bytes、約10.2 ms。
+- Native IndexedDB storage／backup／restore：合格。
+- Native cross-tab：7/7。
+- Native cross-context lease primitive：6/6。子フレームのDocumentアクセスとIndexedDB open APIで同一オリジン性を確認し、2者の同時claimで一方のみ取得、所有者読戻し、stale owner release拒否、一時DB削除まで確認。
+- Synthetic media：4/4。
+- Timeline transform：65/65。
+- Phase 2 Motion：25/25。
+- IndexedDB page reload readback：別ページインスタンスで読み戻し、cleanup確認。
+- JavaScript page errors：0、console errors：0。
+
+実メディアE2E：
+- WebM VP9/Opus：60,746 bytesをOPFS temporary targetへ出力し、完成ファイルの再読込・映像／音声デコードに成功。
+- 映像尺2.000秒、音声尺2.013秒、A/V duration差0.013秒、開始時刻差0.007秒。
+- 映像seek coverage 3/3、音声seek coverage 3/3。
+- このrunのformat結果はWebMのみ。MP4は合格として記録しない。外部プレーヤー再生も未実施。
+
+受入ゲート：
+- Workflow preflight：22 OK / 1 WARN / 0 FAIL。
+- 唯一のWARNは `storage-persisted`。ブラウザーの保存領域永続化許可は未取得。自動で許可要求は行っていないため、容量圧迫時にブラウザーがデータを整理する可能性がある。
+- 自動受入の全チェックはpass、hard failures=0。ただし `phase1Status=environment-limited`、`phase1ReleaseReady=false`。Canvas2Dの `getImageData` に関するperformance warningも記録（console errorではない）。
+- 実UIのドラッグ／8方向変形／Shift・Alt・Escape、画面上のUndo/Redo、物理別タブ・ブラウザー完全再起動、外部プレーヤー再生、Firefox/Safari相当環境は引き続き手動受入待ち。
+
+したがって、**自動受入CIとWebM E2Eは合格したが、V2.9.148全体の正式リリース判定は未完了**とする。
