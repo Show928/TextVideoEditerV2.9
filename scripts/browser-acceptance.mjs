@@ -250,56 +250,65 @@ async function main() {
     "status=" + (exportE2E?.status || "not reported") + "; verified formats="
       + (verifiedExportFormats.map((item) => item.format).join(", ") || "none"));
 
-  const extraTests = await page.evaluate(async () => {
-    const run = async (name, api) => {
-      if (!api || typeof api.selfTest !== "function") return { name, available: false };
-      try {
-        const result = await api.selfTest();
-        return {
-          name,
-          available: true,
-          passed: Number(result?.passed) || 0,
-          total: Number(result?.total) || 0,
-          failed: Array.isArray(result?.checks)
-            ? result.checks.filter((item) => item?.ok !== true).map((item) => String(item.name || "test").slice(0, 100))
-            : []
-        };
-      } catch (error) {
-        return { name, available: true, passed: 0, total: 0, failed: [String(error?.message || error)] };
-      }
-    };
-    return {
-      timelineTransform: await run("timeline-transform", window.TextVideoEditerTimelineExtensionEngine),
-      phase2Motion: await run("phase2-motion", window.TextVideoEditerPhase2MotionDiagnostics)
-    };
-  });
-  timelineTransformTests = extraTests.timelineTransform;
-  phase2MotionTests = extraTests.phase2Motion;
-  check("timeline-transform-self-test",
-    timelineTransformTests.available && timelineTransformTests.total > 0
-      && timelineTransformTests.passed === timelineTransformTests.total
-      && timelineTransformTests.failed.length === 0,
-    timelineTransformTests.passed + "/" + timelineTransformTests.total + " passed");
-  check("phase2-motion-self-test",
-    phase2MotionTests.available && phase2MotionTests.total > 0
-      && phase2MotionTests.passed === phase2MotionTests.total
-      && phase2MotionTests.failed.length === 0,
-    phase2MotionTests.passed + "/" + phase2MotionTests.total + " passed");
+  if (page) {
+    const extraTests = await page.evaluate(async () => {
+      const run = async (name, api) => {
+        if (!api || typeof api.selfTest !== "function") return { name, available: false };
+        try {
+          const result = await api.selfTest();
+          return {
+            name,
+            available: true,
+            passed: Number(result?.passed) || 0,
+            total: Number(result?.total) || 0,
+            failed: Array.isArray(result?.checks)
+              ? result.checks.filter((item) => item?.ok !== true).map((item) => String(item.name || "test").slice(0, 100))
+              : []
+          };
+        } catch (error) {
+          return { name, available: true, passed: 0, total: 0, failed: [String(error?.message || error)] };
+        }
+      };
+      return {
+        timelineTransform: await run("timeline-transform", window.TextVideoEditerTimelineExtensionEngine),
+        phase2Motion: await run("phase2-motion", window.TextVideoEditerPhase2MotionDiagnostics)
+      };
+    });
+    timelineTransformTests = extraTests.timelineTransform;
+    phase2MotionTests = extraTests.phase2Motion;
+    check("timeline-transform-self-test",
+      timelineTransformTests.available && timelineTransformTests.total > 0
+        && timelineTransformTests.passed === timelineTransformTests.total
+        && timelineTransformTests.failed.length === 0,
+      timelineTransformTests.passed + "/" + timelineTransformTests.total + " passed");
+    check("phase2-motion-self-test",
+      phase2MotionTests.available && phase2MotionTests.total > 0
+        && phase2MotionTests.passed === phase2MotionTests.total
+        && phase2MotionTests.failed.length === 0,
+      phase2MotionTests.passed + "/" + phase2MotionTests.total + " passed");
 
-  const armed = await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.arm());
-  check("reload-probe-armed", armed?.status === "armed", armed?.reason || "status=" + (armed?.status || "unknown"));
-  await page.reload({ waitUntil: "load", timeout: 120000 });
-  await page.waitForFunction(() => typeof window.TextVideoEditerNativeReloadPersistenceProbe?.verify === "function", null, { timeout: 120000 });
-  reloadProbe = await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.verify());
-  if (reloadProbe?.status !== "passed") {
-    await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.cleanup().catch(() => null));
+    const armed = await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.arm());
+    check("reload-probe-armed", armed?.status === "armed", armed?.reason || "status=" + (armed?.status || "unknown"));
+    await page.reload({ waitUntil: "load", timeout: 120000 });
+    await page.waitForFunction(() => typeof window.TextVideoEditerNativeReloadPersistenceProbe?.verify === "function", null, { timeout: 120000 });
+    reloadProbe = await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.verify());
+    if (reloadProbe?.status !== "passed") {
+      await page.evaluate(async () => window.TextVideoEditerNativeReloadPersistenceProbe.cleanup().catch(() => null));
+    }
+    check("indexeddb-survives-page-reload",
+      reloadProbe?.status === "passed" && reloadProbe?.verified === true
+        && reloadProbe?.pageInstanceChanged === true && reloadProbe?.cleanupConfirmed === true,
+      "status=" + (reloadProbe?.status || "unknown")
+        + ", pageInstanceChanged=" + reloadProbe?.pageInstanceChanged
+        + ", cleanupConfirmed=" + reloadProbe?.cleanupConfirmed);
+  } else {
+    timelineTransformTests = { name: "timeline-transform", available: false, passed: 0, total: 0, failed: [] };
+    phase2MotionTests = { name: "phase2-motion", available: false, passed: 0, total: 0, failed: [] };
+    check("timeline-transform-self-test", false, "Skipped because the diagnostics page was closed after a phase-one timeout");
+    check("phase2-motion-self-test", false, "Skipped because the diagnostics page was closed after a phase-one timeout");
+    reloadProbe = { status: "skipped", verified: false, pageInstanceChanged: false, cleanupConfirmed: false };
+    check("indexeddb-survives-page-reload", false, "Skipped because the diagnostics page was closed after a phase-one timeout");
   }
-  check("indexeddb-survives-page-reload",
-    reloadProbe?.status === "passed" && reloadProbe?.verified === true
-      && reloadProbe?.pageInstanceChanged === true && reloadProbe?.cleanupConfirmed === true,
-    "status=" + (reloadProbe?.status || "unknown")
-      + ", pageInstanceChanged=" + reloadProbe?.pageInstanceChanged
-      + ", cleanupConfirmed=" + reloadProbe?.cleanupConfirmed);
 
 
   // Exercise the real editor UI in a fresh browser profile using the startup-seeded sample project.
@@ -588,7 +597,7 @@ async function main() {
     if (uiContext) await uiContext.close().catch(() => {});
   }
 
-  await page.waitForTimeout(500);
+  if (page) await page.waitForTimeout(500);
   check("no-page-exceptions", pageErrors.length === 0 && uiPageErrors.length === 0,
     [...pageErrors, ...uiPageErrors].slice(0, 5).join(" | ") || "0 page errors");
   check("no-console-errors", consoleErrors.length === 0 && uiConsoleErrors.length === 0,
