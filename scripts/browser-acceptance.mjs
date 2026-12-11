@@ -334,7 +334,7 @@ async function main() {
     await uiPage.locator("#newProjectModal").waitFor({ state: "visible", timeout: 10000 });
     const testProjectName = "CI UI Acceptance " + String(process.env.GITHUB_RUN_ID || Date.now());
     await uiPage.locator("#newProjectName").fill(testProjectName);
-    await uiPage.locator('input[name="newProjectMode"][value="sample"]').check();
+    await uiPage.locator('input[name="newProjectMode"][value="empty"]').check();
     await uiPage.locator("#confirmNewProject").click({ timeout: 15000 });
     console.log("[ui] project creation submitted");
     await uiPage.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
@@ -350,18 +350,31 @@ async function main() {
         && overlay && overlay.hidden === true
         && shell && shell.inert === false;
     }, null, { timeout: 60000 });
-    console.log("[ui] editor ready; sample project fixture loaded");
+    console.log("[ui] editor ready; empty project loaded");
     uiAcceptance.projectCreated = true;
-    check("ui-project-created-through-dialog", true, "Created an isolated sample project through the project hub UI");
+    check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
 
+    const addSubtitleButton = uiPage.locator("#addSubtitle");
+    await addSubtitleButton.waitFor({ state: "visible", timeout: 15000 });
+    await addSubtitleButton.scrollIntoViewIfNeeded();
+    await uiPage.waitForFunction(() => {
+      const button = document.querySelector("#addSubtitle");
+      if (!button || button.disabled) return false;
+      const rect = button.getBoundingClientRect();
+      const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return top === button || button.contains(top);
+    }, null, { timeout: 30000 });
+    console.log("[ui] subtitle add button is the actual hit-test target");
+    await addSubtitleButton.click({ timeout: 15000 });
+    console.log("[ui] subtitle element created");
     await uiPage.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
     await uiPage.waitForFunction(() => {
       const width = document.querySelector('[data-inspect="transform.width"]');
       const height = document.querySelector('[data-inspect="transform.height"]');
-      return width && height && Number(width.value) === 1920 && Number(height.value) === 1080;
+      return width && height && Number(width.value) > 0 && Number(height.value) > 0;
     }, null, { timeout: 15000 });
     uiAcceptance.fixtureElementSelected = true;
-    check("ui-sample-element-selected", true, "The sample project's selected video element is available to transform");
+    check("ui-subtitle-added-through-editor", true, "Added and selected a subtitle using the editor button");
 
     await uiPage.locator("#previewModeSelect").selectOption("operate", { timeout: 10000 });
     await uiPage.waitForFunction(() => {
