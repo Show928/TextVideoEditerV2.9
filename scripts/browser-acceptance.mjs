@@ -179,8 +179,29 @@ async function main() {
   check("phase1-diagnostics-api", boot.phase1Diagnostics, "Phase 1 diagnostic API available=" + boot.phase1Diagnostics);
 
   phase1Report = await page.evaluate(async () => {
-    return await window.TextVideoEditerPhase1AcceptanceDiagnostics.run();
+    const timeoutMs = 180000;
+    let timeoutId = 0;
+    const timeoutResult = new Promise((resolve) => {
+      timeoutId = setTimeout(() => resolve({
+        status: "timed-out",
+        phase1ReleaseReady: false,
+        summary: { hardFailures: 1, environmentLimitedItems: 0 },
+        sections: [],
+        timeoutMs
+      }), timeoutMs);
+    });
+    try {
+      return await Promise.race([
+        window.TextVideoEditerPhase1AcceptanceDiagnostics.run(),
+        timeoutResult
+      ]);
+    } finally {
+      clearTimeout(timeoutId);
+    }
   });
+  if (phase1Report?.status === "timed-out") {
+    console.error("[phase1] diagnostic timed out after " + phase1Report.timeoutMs + " ms");
+  }
 
   const workflow = findSection(phase1Report, "workflowPreflight");
   const storage = findSection(phase1Report, "nativeStorage");
