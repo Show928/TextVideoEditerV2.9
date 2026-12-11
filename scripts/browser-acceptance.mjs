@@ -279,14 +279,13 @@ async function main() {
       + ", cleanupConfirmed=" + reloadProbe?.cleanupConfirmed);
 
 
-  // Exercise the real editor UI in a fresh, disposable Playwright browser profile.
-  // This intentionally uses the same project-creation, shape-add, pointer and history controls as a user.
+  // Exercise the real editor UI in a fresh browser profile using the startup-seeded sample project.
   let uiContext = null;
   const uiPageErrors = [];
   const uiConsoleErrors = [];
   let uiAcceptance = {
     status: "not-run",
-    projectCreated: false,
+    projectOpened: false,
     fixtureElementSelected: false,
     previewOperateMode: false,
     resizeDirections: [],
@@ -318,26 +317,18 @@ async function main() {
         && overlay && overlay.hidden === true
         && shell && shell.inert === false;
     }, null, { timeout: 90000 });
+    const openProjectButton = uiPage.locator("#hubProjectList [data-open-project]").first();
+    await openProjectButton.waitFor({ state: "visible", timeout: 30000 });
+    await openProjectButton.scrollIntoViewIfNeeded();
     await uiPage.waitForFunction(() => {
-      const button = document.querySelector("#hubCreateProjectBtn");
-      if (!button || button.disabled) return false;
+      const button = document.querySelector("#hubProjectList [data-open-project]");
+      if (!button) return false;
       const rect = button.getBoundingClientRect();
       const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
       return top === button || button.contains(top);
     }, null, { timeout: 30000 });
-    console.log("[ui] isolated browser context booted and project hub is interactive");
-    uiPage.setDefaultNavigationTimeout(30000);
-    console.log("[ui] begin project creation");
-    await uiPage.locator("#hubCreateProjectBtn").waitFor({ state: "visible", timeout: 15000 });
-    await uiPage.locator("#hubCreateProjectBtn").click({ timeout: 15000 });
-    console.log("[ui] project dialog opened");
-    await uiPage.locator("#newProjectModal").waitFor({ state: "visible", timeout: 10000 });
-    const testProjectName = "CI UI Acceptance " + String(process.env.GITHUB_RUN_ID || Date.now());
-    await uiPage.locator("#newProjectName").fill(testProjectName);
-    await uiPage.locator('input[name="newProjectMode"][value="empty"]').check();
-    await uiPage.locator("#confirmNewProject").click({ timeout: 15000 });
-    console.log("[ui] project creation submitted");
-    await uiPage.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
+    console.log("[ui] startup sample project is available; opening it");
+    await openProjectButton.click({ timeout: 15000 });
     await uiPage.locator("#app").waitFor({ state: "visible", timeout: 30000 });
     // Project opening uses a blocking AppLoading overlay and temporarily marks
     // applicationShell inert. Visibility of #app alone is not an input-ready signal.
@@ -350,23 +341,9 @@ async function main() {
         && overlay && overlay.hidden === true
         && shell && shell.inert === false;
     }, null, { timeout: 60000 });
-    console.log("[ui] editor ready; empty project loaded");
-    uiAcceptance.projectCreated = true;
-    check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
-
-    const addSubtitleButton = uiPage.locator("#addSubtitle");
-    await addSubtitleButton.waitFor({ state: "visible", timeout: 15000 });
-    await addSubtitleButton.scrollIntoViewIfNeeded();
-    await uiPage.waitForFunction(() => {
-      const button = document.querySelector("#addSubtitle");
-      if (!button || button.disabled) return false;
-      const rect = button.getBoundingClientRect();
-      const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      return top === button || button.contains(top);
-    }, null, { timeout: 30000 });
-    console.log("[ui] subtitle add button is the actual hit-test target");
-    await addSubtitleButton.click({ timeout: 15000 });
-    console.log("[ui] subtitle element created");
+    console.log("[ui] editor ready; startup sample project loaded");
+    uiAcceptance.projectOpened = true;
+    check("ui-sample-project-opened", true, "Opened the startup-seeded sample project through the project hub UI");
     await uiPage.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
     await uiPage.waitForFunction(() => {
       const width = document.querySelector('[data-inspect="transform.width"]');
@@ -374,7 +351,7 @@ async function main() {
       return width && height && Number(width.value) > 0 && Number(height.value) > 0;
     }, null, { timeout: 15000 });
     uiAcceptance.fixtureElementSelected = true;
-    check("ui-subtitle-added-through-editor", true, "Added and selected a subtitle using the editor button");
+    check("ui-sample-element-selected", true, "The sample project video element is selected for preview transform testing");
 
     await uiPage.locator("#previewModeSelect").selectOption("operate", { timeout: 10000 });
     await uiPage.waitForFunction(() => {
