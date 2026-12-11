@@ -281,6 +281,9 @@ async function main() {
 
   // Exercise the real editor UI in a fresh, disposable Playwright browser profile.
   // This intentionally uses the same project-creation, shape-add, pointer and history controls as a user.
+  let uiContext = null;
+  const uiPageErrors = [];
+  const uiConsoleErrors = [];
   let uiAcceptance = {
     status: "not-run",
     projectCreated: false,
@@ -294,23 +297,51 @@ async function main() {
     undoRedo: null
   };
   try {
-    page.setDefaultTimeout(15000);
-    page.setDefaultNavigationTimeout(30000);
+    // Keep interactive UI acceptance isolated from the diagnostics/codec workload.
+    uiContext = await browser.newContext({
+      viewport: { width: 1365, height: 900 },
+      deviceScaleFactor: 1
+    });
+    const uiPage = await uiContext.newPage();
+    uiPage.setDefaultTimeout(15000);
+    uiPage.setDefaultNavigationTimeout(30000);
+    uiPage.on("pageerror", (error) => uiPageErrors.push(String(error?.message || error)));
+    uiPage.on("console", (message) => {
+      if (message.type() === "error") uiConsoleErrors.push(message.text());
+    });
+    await uiPage.route("**/favicon.ico", (route) => route.fulfill({ status: 204, body: "" }));
+    await uiPage.goto(baseUrl, { waitUntil: "load", timeout: 120000 });
+    await uiPage.waitForFunction(() => {
+      const overlay = document.querySelector("#appLoadingOverlay");
+      const shell = document.querySelector("#applicationShell");
+      return document.body.dataset.appView === "hub"
+        && overlay && overlay.hidden === true
+        && shell && shell.inert === false;
+    }, null, { timeout: 90000 });
+    await uiPage.waitForFunction(() => {
+      const button = document.querySelector("#hubCreateProjectBtn");
+      if (!button || button.disabled) return false;
+      const rect = button.getBoundingClientRect();
+      const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return top === button || button.contains(top);
+    }, null, { timeout: 30000 });
+    console.log("[ui] isolated browser context booted and project hub is interactive");
+    uiPage.setDefaultNavigationTimeout(30000);
     console.log("[ui] begin project creation");
-    await page.locator("#hubCreateProjectBtn").waitFor({ state: "visible", timeout: 15000 });
-    await page.locator("#hubCreateProjectBtn").click({ timeout: 15000 });
+    await uiPage.locator("#hubCreateProjectBtn").waitFor({ state: "visible", timeout: 15000 });
+    await uiPage.locator("#hubCreateProjectBtn").click({ timeout: 15000 });
     console.log("[ui] project dialog opened");
-    await page.locator("#newProjectModal").waitFor({ state: "visible", timeout: 10000 });
+    await uiPage.locator("#newProjectModal").waitFor({ state: "visible", timeout: 10000 });
     const testProjectName = "CI UI Acceptance " + String(process.env.GITHUB_RUN_ID || Date.now());
-    await page.locator("#newProjectName").fill(testProjectName);
-    await page.locator('input[name="newProjectMode"][value="empty"]').check();
-    await page.locator("#confirmNewProject").click({ timeout: 15000 });
+    await uiPage.locator("#newProjectName").fill(testProjectName);
+    await uiPage.locator('input[name="newProjectMode"][value="empty"]').check();
+    await uiPage.locator("#confirmNewProject").click({ timeout: 15000 });
     console.log("[ui] project creation submitted");
-    await page.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
-    await page.locator("#app").waitFor({ state: "visible", timeout: 30000 });
+    await uiPage.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
+    await uiPage.locator("#app").waitFor({ state: "visible", timeout: 30000 });
     // Project opening uses a blocking AppLoading overlay and temporarily marks
     // applicationShell inert. Visibility of #app alone is not an input-ready signal.
-    await page.waitForFunction(() => {
+    await uiPage.waitForFunction(() => {
       const overlay = document.querySelector("#appLoadingOverlay");
       const shell = document.querySelector("#applicationShell");
       const app = document.querySelector("#app");
@@ -319,13 +350,13 @@ async function main() {
         && overlay && overlay.hidden === true
         && shell && shell.inert === false;
     }, null, { timeout: 60000 });
-    const addShapeButton = page.locator("#addShape");
+    const addShapeButton = uiPage.locator("#addShape");
     await addShapeButton.waitFor({ state: "visible", timeout: 15000 });
     await addShapeButton.scrollIntoViewIfNeeded();
     // The project-opening accordion transition is a separate high-z-index overlay.
     // Wait until the real hit-test target is the button, not merely until it is visible.
     try {
-      await page.waitForFunction(() => {
+      await uiPage.waitForFunction(() => {
         const button = document.querySelector("#addShape");
         if (!button || button.disabled) return false;
         const rect = button.getBoundingClientRect();
@@ -337,7 +368,7 @@ async function main() {
         return top === button || button.contains(top);
       }, null, { timeout: 60000 });
     } catch (error) {
-      const blockerState = await page.evaluate(() => {
+      const blockerState = await uiPage.evaluate(() => {
         const button = document.querySelector("#addShape");
         if (!button) return { button: null };
         const rect = button.getBoundingClientRect();
@@ -372,10 +403,10 @@ async function main() {
     uiAcceptance.projectCreated = true;
     check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
 
-    await page.locator("#addShape").click({ timeout: 15000 });
+    await uiPage.locator("#addShape").click({ timeout: 15000 });
     console.log("[ui] shape created");
-    await page.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
-    await page.waitForFunction(() => {
+    await uiPage.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
+    await uiPage.waitForFunction(() => {
       const width = document.querySelector('[data-inspect="transform.width"]');
       const height = document.querySelector('[data-inspect="transform.height"]');
       return width && height && Number(width.value) > 0 && Number(height.value) > 0;
@@ -383,8 +414,8 @@ async function main() {
     uiAcceptance.shapeAdded = true;
     check("ui-shape-added-through-editor", true, "Added and selected a shape using the editor button");
 
-    await page.locator("#previewModeSelect").selectOption("operate", { timeout: 10000 });
-    await page.waitForFunction(() => {
+    await uiPage.locator("#previewModeSelect").selectOption("operate", { timeout: 10000 });
+    await uiPage.waitForFunction(() => {
       const box = document.querySelector("#previewSelectionBox");
       return box && !box.hidden && box.classList.contains("is-operating")
         && document.querySelector('[data-preview-handle="se"]');
@@ -392,7 +423,7 @@ async function main() {
     uiAcceptance.previewOperateMode = true;
     check("ui-preview-operate-mode", true, "Selection handles are visible in operate mode");
 
-    const readUiTransform = async () => page.evaluate(() => {
+    const readUiTransform = async () => uiPage.evaluate(() => {
       const read = (key) => {
         const input = document.querySelector('[data-inspect="transform.' + key + '"]');
         return input && input.value !== "" ? Number(input.value) : null;
@@ -403,7 +434,7 @@ async function main() {
       };
     });
     const waitForUiTransform = async (expected, timeout = 8000) => {
-      await page.waitForFunction((target) => {
+      await uiPage.waitForFunction((target) => {
         const read = (key) => {
           const input = document.querySelector('[data-inspect="transform.' + key + '"]');
           return input && input.value !== "" ? Number(input.value) : null;
@@ -415,21 +446,21 @@ async function main() {
       }, expected, { timeout });
     };
     const dragPreviewHandle = async (name, dx, dy, modifier = null) => {
-      const handle = page.locator('[data-preview-handle="' + name + '"]');
+      const handle = uiPage.locator('[data-preview-handle="' + name + '"]');
       await handle.waitFor({ state: "visible", timeout: 8000 });
       const rect = await handle.boundingBox();
       if (!rect) throw new Error("Handle has no visible bounding box: " + name);
       const start = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-      if (modifier) await page.keyboard.down(modifier);
+      if (modifier) await uiPage.keyboard.down(modifier);
       try {
-        await page.mouse.move(start.x, start.y);
-        await page.mouse.down();
-        await page.mouse.move(start.x + dx, start.y + dy, { steps: 5 });
-        await page.mouse.up();
+        await uiPage.mouse.move(start.x, start.y);
+        await uiPage.mouse.down();
+        await uiPage.mouse.move(start.x + dx, start.y + dy, { steps: 5 });
+        await uiPage.mouse.up();
       } finally {
-        if (modifier) await page.keyboard.up(modifier).catch(() => {});
+        if (modifier) await uiPage.keyboard.up(modifier).catch(() => {});
       }
-      await page.waitForTimeout(50);
+      await uiPage.waitForTimeout(50);
       return await readUiTransform();
     };
 
@@ -497,18 +528,18 @@ async function main() {
 
     console.log("[ui] Escape cancellation test");
     const cancelBefore = await readUiTransform();
-    const cancelHandle = page.locator('[data-preview-handle="se"]');
+    const cancelHandle = uiPage.locator('[data-preview-handle="se"]');
     const cancelRect = await cancelHandle.boundingBox();
     if (!cancelRect) throw new Error("SE handle unavailable for Escape cancellation");
     const cancelPoint = {
       x: cancelRect.x + cancelRect.width / 2,
       y: cancelRect.y + cancelRect.height / 2
     };
-    await page.mouse.move(cancelPoint.x, cancelPoint.y);
-    await page.mouse.down();
-    await page.mouse.move(cancelPoint.x + 12, cancelPoint.y + 9, { steps: 4 });
-    await page.keyboard.press("Escape");
-    await page.mouse.up();
+    await uiPage.mouse.move(cancelPoint.x, cancelPoint.y);
+    await uiPage.mouse.down();
+    await uiPage.mouse.move(cancelPoint.x + 12, cancelPoint.y + 9, { steps: 4 });
+    await uiPage.keyboard.press("Escape");
+    await uiPage.mouse.up();
     await waitForUiTransform(cancelBefore);
     const cancelAfter = await readUiTransform();
     const cancelOk = ["x", "y", "width", "height", "rotation"].every((key) =>
@@ -524,8 +555,8 @@ async function main() {
     const historyChanged = Math.abs(historyAfter.width - historyBefore.width) > 0.15
       || Math.abs(historyAfter.height - historyBefore.height) > 0.15;
     if (!historyChanged) throw new Error("Could not create a transform history entry");
-    const undo = page.locator("#undoBtn");
-    const redo = page.locator("#redoBtn");
+    const undo = uiPage.locator("#undoBtn");
+    const redo = uiPage.locator("#redoBtn");
     await undo.waitFor({ state: "visible", timeout: 8000 });
     if (await undo.isDisabled()) throw new Error("Undo button remained disabled after a UI transform");
     await undo.click({ timeout: 10000 });
@@ -554,11 +585,21 @@ async function main() {
     check("ui-interaction-workflow", false, detail);
     uiAcceptance.status = "failed";
     uiAcceptance.error = detail.slice(0, 1200);
+    if (uiContext) {
+      const activePage = uiContext.pages()[0];
+      if (activePage) {
+        await activePage.screenshot({ path: path.join(artifactDir, "browser-acceptance-ui-failure.png"), fullPage: false }).catch(() => {});
+      }
+    }
+  } finally {
+    if (uiContext) await uiContext.close().catch(() => {});
   }
 
   await page.waitForTimeout(500);
-  check("no-page-exceptions", pageErrors.length === 0, pageErrors.slice(0, 5).join(" | ") || "0 page errors");
-  check("no-console-errors", consoleErrors.length === 0, consoleErrors.slice(0, 5).join(" | ") || "0 console errors");
+  check("no-page-exceptions", pageErrors.length === 0 && uiPageErrors.length === 0,
+    [...pageErrors, ...uiPageErrors].slice(0, 5).join(" | ") || "0 page errors");
+  check("no-console-errors", consoleErrors.length === 0 && uiConsoleErrors.length === 0,
+    [...consoleErrors, ...uiConsoleErrors].slice(0, 5).join(" | ") || "0 console errors");
 
   const report = {
     schema: "TextVideoEditer.BrowserAcceptanceReport",
@@ -679,7 +720,7 @@ async function main() {
     uiAcceptance,
     verifiedExportFormats,
     mp4ExportStatus: exportFormats.find((item) => item.format === "mp4")?.status || "not-reported",
-    runtime: { pageErrors, consoleErrors, consoleWarnings },
+    runtime: { pageErrors, consoleErrors, consoleWarnings, uiPageErrors, uiConsoleErrors },
     checks,
     failures,
     overall: failures.length === 0 ? "passed" : "failed",
