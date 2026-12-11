@@ -345,13 +345,17 @@ async function main() {
     uiAcceptance.projectOpened = true;
     check("ui-sample-project-opened", true, "Opened the startup-seeded sample project through the project hub UI");
     await uiPage.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
+    const subtitleClip = uiPage.locator('#timelineTracks .clip[data-element-id="subtitle_001"]');
+    await subtitleClip.waitFor({ state: "visible", timeout: 15000 });
+    await subtitleClip.click({ timeout: 15000 });
     await uiPage.waitForFunction(() => {
       const width = document.querySelector('[data-inspect="transform.width"]');
       const height = document.querySelector('[data-inspect="transform.height"]');
-      return width && height && Number(width.value) > 0 && Number(height.value) > 0;
+      return width && height && Number(width.value) === 1600 && Number(height.value) === 180;
     }, null, { timeout: 15000 });
     uiAcceptance.fixtureElementSelected = true;
-    check("ui-sample-element-selected", true, "The sample project video element is selected for preview transform testing");
+    check("ui-sample-subtitle-selected", true,
+      "Selected the existing subtitle clip through the timeline; playback time follows its active interval");
 
     await uiPage.locator("#previewModeSelect").selectOption("operate", { timeout: 10000 });
     await uiPage.waitForFunction(() => {
