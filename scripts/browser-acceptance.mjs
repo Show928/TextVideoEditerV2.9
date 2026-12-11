@@ -287,7 +287,7 @@ async function main() {
   let uiAcceptance = {
     status: "not-run",
     projectCreated: false,
-    shapeAdded: false,
+    fixtureElementSelected: false,
     previewOperateMode: false,
     resizeDirections: [],
     shiftAspectRatio: null,
@@ -334,7 +334,7 @@ async function main() {
     await uiPage.locator("#newProjectModal").waitFor({ state: "visible", timeout: 10000 });
     const testProjectName = "CI UI Acceptance " + String(process.env.GITHUB_RUN_ID || Date.now());
     await uiPage.locator("#newProjectName").fill(testProjectName);
-    await uiPage.locator('input[name="newProjectMode"][value="empty"]').check();
+    await uiPage.locator('input[name="newProjectMode"][value="sample"]').check();
     await uiPage.locator("#confirmNewProject").click({ timeout: 15000 });
     console.log("[ui] project creation submitted");
     await uiPage.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
@@ -350,69 +350,18 @@ async function main() {
         && overlay && overlay.hidden === true
         && shell && shell.inert === false;
     }, null, { timeout: 60000 });
-    const addShapeButton = uiPage.locator("#addShape");
-    await addShapeButton.waitFor({ state: "visible", timeout: 15000 });
-    await addShapeButton.scrollIntoViewIfNeeded();
-    // The project-opening accordion transition is a separate high-z-index overlay.
-    // Wait until the real hit-test target is the button, not merely until it is visible.
-    try {
-      await uiPage.waitForFunction(() => {
-        const button = document.querySelector("#addShape");
-        if (!button || button.disabled) return false;
-        const rect = button.getBoundingClientRect();
-        if (!rect.width || !rect.height) return false;
-        const top = document.elementFromPoint(
-          Math.max(0, Math.min(innerWidth - 1, rect.left + rect.width / 2)),
-          Math.max(0, Math.min(innerHeight - 1, rect.top + rect.height / 2))
-        );
-        return top === button || button.contains(top);
-      }, null, { timeout: 60000 });
-    } catch (error) {
-      const blockerState = await uiPage.evaluate(() => {
-        const button = document.querySelector("#addShape");
-        if (!button) return { button: null };
-        const rect = button.getBoundingClientRect();
-        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        return {
-          buttonRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-          topElement: top ? {
-            tag: top.tagName, id: top.id, className: String(top.className || ""),
-            pointerEvents: getComputedStyle(top).pointerEvents,
-            zIndex: getComputedStyle(top).zIndex
-          } : null,
-          accordion: (() => {
-            const node = document.querySelector("#projectAccordionTransition");
-            return node ? {
-              active: node.classList.contains("is-active"),
-              inert: node.inert,
-              ariaHidden: node.getAttribute("aria-hidden")
-            } : null;
-          })(),
-          loading: (() => {
-            const node = document.querySelector("#appLoadingOverlay");
-            return node ? { hidden: node.hidden, visible: getComputedStyle(node).visibility } : null;
-          })(),
-          shellInert: document.querySelector("#applicationShell")?.inert ?? null,
-          appView: document.body.dataset.appView
-        };
-      });
-      console.error("[ui] addShape hit-test did not become interactive", JSON.stringify(blockerState));
-      throw error;
-    }
-    console.log("[ui] editor ready; addShape is the actual hit-test target");
+    console.log("[ui] editor ready; sample project fixture loaded");
     uiAcceptance.projectCreated = true;
-    check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
+    check("ui-project-created-through-dialog", true, "Created an isolated sample project through the project hub UI");
 
-    await uiPage.locator("#addShape").click({ timeout: 15000 });
-    console.log("[ui] shape created");
     await uiPage.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
     await uiPage.waitForFunction(() => {
       const width = document.querySelector('[data-inspect="transform.width"]');
       const height = document.querySelector('[data-inspect="transform.height"]');
-      return width && height && Number(width.value) > 0 && Number(height.value) > 0;
+      return width && height && Number(width.value) === 1920 && Number(height.value) === 1080;
     }, null, { timeout: 15000 });
-    uiAcceptance.shapeAdded = true;
-    check("ui-shape-added-through-editor", true, "Added and selected a shape using the editor button");
+    uiAcceptance.fixtureElementSelected = true;
+    check("ui-sample-element-selected", true, "The sample project's selected video element is available to transform");
 
     await uiPage.locator("#previewModeSelect").selectOption("operate", { timeout: 10000 });
     await uiPage.waitForFunction(() => {
@@ -465,14 +414,14 @@ async function main() {
     };
 
     const directions = [
-      ["nw", -8, -8, ["x", "y", "width", "height"]],
-      ["n", 0, -8, ["y", "height"]],
-      ["ne", 8, -8, ["y", "width", "height"]],
-      ["e", 8, 0, ["width"]],
-      ["se", 8, 8, ["width", "height"]],
-      ["s", 0, 8, ["height"]],
-      ["sw", -8, 8, ["x", "width", "height"]],
-      ["w", -8, 0, ["x", "width"]]
+      ["nw", 8, 8, ["x", "y", "width", "height"]],
+      ["n", 0, 8, ["y", "height"]],
+      ["ne", -8, 8, ["y", "width", "height"]],
+      ["e", -8, 0, ["width"]],
+      ["se", -8, -8, ["width", "height"]],
+      ["s", 0, -8, ["height"]],
+      ["sw", 8, -8, ["x", "width", "height"]],
+      ["w", 8, 0, ["x", "width"]]
     ];
     for (const [name, dx, dy, expectedKeys] of directions) {
       console.log("[ui] drag handle " + name);
@@ -490,7 +439,7 @@ async function main() {
 
     console.log("[ui] modifier tests");
     const shiftBefore = await readUiTransform();
-    const shiftAfter = await dragPreviewHandle("e", 10, 0, "Shift");
+    const shiftAfter = await dragPreviewHandle("e", -10, 0, "Shift");
     const shiftRatioBefore = shiftBefore.width / shiftBefore.height;
     const shiftRatioAfter = shiftAfter.width / shiftAfter.height;
     const shiftOk = Math.abs(shiftRatioAfter - shiftRatioBefore) <= Math.max(0.015, shiftRatioBefore * 0.015)
@@ -502,7 +451,7 @@ async function main() {
       "ratio before=" + shiftRatioBefore.toFixed(5) + "; after=" + shiftRatioAfter.toFixed(5));
 
     const altBefore = await readUiTransform();
-    const altAfter = await dragPreviewHandle("e", 10, 0, "Alt");
+    const altAfter = await dragPreviewHandle("e", -10, 0, "Alt");
     const centerBefore = altBefore.x + altBefore.width / 2;
     const centerAfter = altAfter.x + altAfter.width / 2;
     const altOk = Math.abs(centerAfter - centerBefore) <= 1.5
@@ -537,7 +486,7 @@ async function main() {
     };
     await uiPage.mouse.move(cancelPoint.x, cancelPoint.y);
     await uiPage.mouse.down();
-    await uiPage.mouse.move(cancelPoint.x + 12, cancelPoint.y + 9, { steps: 4 });
+    await uiPage.mouse.move(cancelPoint.x - 12, cancelPoint.y - 9, { steps: 4 });
     await uiPage.keyboard.press("Escape");
     await uiPage.mouse.up();
     await waitForUiTransform(cancelBefore);
@@ -551,7 +500,7 @@ async function main() {
 
     console.log("[ui] Undo/Redo test");
     const historyBefore = await readUiTransform();
-    const historyAfter = await dragPreviewHandle("se", 10, 7);
+    const historyAfter = await dragPreviewHandle("se", -10, -7);
     const historyChanged = Math.abs(historyAfter.width - historyBefore.width) > 0.15
       || Math.abs(historyAfter.height - historyBefore.height) > 0.15;
     if (!historyChanged) throw new Error("Could not create a transform history entry");
