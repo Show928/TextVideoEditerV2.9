@@ -308,8 +308,22 @@ async function main() {
     console.log("[ui] project creation submitted");
     await page.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
     await page.locator("#app").waitFor({ state: "visible", timeout: 30000 });
-    await page.locator("#addShape").waitFor({ state: "visible", timeout: 15000 });
-    console.log("[ui] editor ready");
+    // Project opening uses a blocking AppLoading overlay and temporarily marks
+    // applicationShell inert. Visibility of #app alone is not an input-ready signal.
+    await page.waitForFunction(() => {
+      const overlay = document.querySelector("#appLoadingOverlay");
+      const shell = document.querySelector("#applicationShell");
+      const app = document.querySelector("#app");
+      return document.body.dataset.appView === "editor"
+        && app && !app.hidden
+        && overlay && overlay.hidden === true
+        && shell && shell.inert === false;
+    }, null, { timeout: 60000 });
+    const addShapeButton = page.locator("#addShape");
+    await addShapeButton.waitFor({ state: "visible", timeout: 15000 });
+    await addShapeButton.scrollIntoViewIfNeeded();
+    await addShapeButton.click({ trial: true, timeout: 15000 });
+    console.log("[ui] editor ready; blocking loader hidden and shell interactive");
     uiAcceptance.projectCreated = true;
     check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
 
