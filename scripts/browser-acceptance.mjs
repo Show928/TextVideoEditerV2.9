@@ -322,8 +322,53 @@ async function main() {
     const addShapeButton = page.locator("#addShape");
     await addShapeButton.waitFor({ state: "visible", timeout: 15000 });
     await addShapeButton.scrollIntoViewIfNeeded();
-    await addShapeButton.click({ trial: true, timeout: 15000 });
-    console.log("[ui] editor ready; blocking loader hidden and shell interactive");
+    // The project-opening accordion transition is a separate high-z-index overlay.
+    // Wait until the real hit-test target is the button, not merely until it is visible.
+    try {
+      await page.waitForFunction(() => {
+        const button = document.querySelector("#addShape");
+        if (!button || button.disabled) return false;
+        const rect = button.getBoundingClientRect();
+        if (!rect.width || !rect.height) return false;
+        const top = document.elementFromPoint(
+          Math.max(0, Math.min(innerWidth - 1, rect.left + rect.width / 2)),
+          Math.max(0, Math.min(innerHeight - 1, rect.top + rect.height / 2))
+        );
+        return top === button || button.contains(top);
+      }, null, { timeout: 60000 });
+    } catch (error) {
+      const blockerState = await page.evaluate(() => {
+        const button = document.querySelector("#addShape");
+        if (!button) return { button: null };
+        const rect = button.getBoundingClientRect();
+        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+          buttonRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          topElement: top ? {
+            tag: top.tagName, id: top.id, className: String(top.className || ""),
+            pointerEvents: getComputedStyle(top).pointerEvents,
+            zIndex: getComputedStyle(top).zIndex
+          } : null,
+          accordion: (() => {
+            const node = document.querySelector("#projectAccordionTransition");
+            return node ? {
+              active: node.classList.contains("is-active"),
+              inert: node.inert,
+              ariaHidden: node.getAttribute("aria-hidden")
+            } : null;
+          })(),
+          loading: (() => {
+            const node = document.querySelector("#appLoadingOverlay");
+            return node ? { hidden: node.hidden, visible: getComputedStyle(node).visibility } : null;
+          })(),
+          shellInert: document.querySelector("#applicationShell")?.inert ?? null,
+          appView: document.body.dataset.appView
+        };
+      });
+      console.error("[ui] addShape hit-test did not become interactive", JSON.stringify(blockerState));
+      throw error;
+    }
+    console.log("[ui] editor ready; addShape is the actual hit-test target");
     uiAcceptance.projectCreated = true;
     check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
 
