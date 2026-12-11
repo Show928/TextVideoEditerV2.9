@@ -212,8 +212,20 @@ async function main() {
     "Hard failures=" + (phase1Report?.summary?.hardFailures ?? "unknown"));
   check("synthetic-media-no-failures", Number(media?.counts?.fail || 0) === 0,
     "OK=" + (media?.counts?.ok ?? 0) + ", skipped=" + (media?.counts?.skipped ?? 0) + ", fail=" + (media?.counts?.fail ?? "unknown"));
-  check("real-export-no-reported-failure", exportE2E?.status !== "failed",
-    exportE2E?.reason || exportE2E?.message || "Export E2E status=" + (exportE2E?.status || "not reported"));
+  const exportFormats = (exportE2E?.formats || exportE2E?.results || []).map((item) => ({
+    format: String(item.format || item.name || "").toLowerCase(),
+    status: item.status || null,
+    videoDecode: item.videoDecode === true,
+    audioDecode: item.audioDecode === true,
+    videoSeek: item.videoSeekCoverage?.ok === true,
+    audioSeek: item.audioSeekCoverage?.ok === true
+  }));
+  const verifiedExportFormats = exportFormats.filter((item) =>
+    item.status === "passed" && item.videoDecode && item.audioDecode && item.videoSeek && item.audioSeek
+  );
+  check("real-export-no-reported-failure", exportE2E?.status === "passed" && verifiedExportFormats.length > 0,
+    "status=" + (exportE2E?.status || "not reported") + "; verified formats="
+      + (verifiedExportFormats.map((item) => item.format).join(", ") || "none"));
 
   const extraTests = await page.evaluate(async () => {
     const run = async (name, api) => {
@@ -265,6 +277,211 @@ async function main() {
     "status=" + (reloadProbe?.status || "unknown")
       + ", pageInstanceChanged=" + reloadProbe?.pageInstanceChanged
       + ", cleanupConfirmed=" + reloadProbe?.cleanupConfirmed);
+
+
+  // Exercise the real editor UI in a fresh, disposable Playwright browser profile.
+  // This intentionally uses the same project-creation, shape-add, pointer and history controls as a user.
+  let uiAcceptance = {
+    status: "not-run",
+    projectCreated: false,
+    shapeAdded: false,
+    previewOperateMode: false,
+    resizeDirections: [],
+    shiftAspectRatio: null,
+    altCenterHold: null,
+    rotation: null,
+    escapeCancel: null,
+    undoRedo: null
+  };
+  try {
+    await page.locator("#hubCreateProjectBtn").waitFor({ state: "visible", timeout: 15000 });
+    await page.locator("#hubCreateProjectBtn").click();
+    await page.locator("#newProjectModal").waitFor({ state: "visible", timeout: 10000 });
+    const testProjectName = "CI UI Acceptance " + String(process.env.GITHUB_RUN_ID || Date.now());
+    await page.locator("#newProjectName").fill(testProjectName);
+    await page.locator('input[name="newProjectMode"][value="empty"]').check();
+    await page.locator("#confirmNewProject").click();
+    await page.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
+    await page.locator("#app").waitFor({ state: "visible", timeout: 30000 });
+    await page.locator("#addShape").waitFor({ state: "visible", timeout: 15000 });
+    uiAcceptance.projectCreated = true;
+    check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
+
+    await page.locator("#addShape").click();
+    await page.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
+    await page.waitForFunction(() => {
+      const width = document.querySelector('[data-inspect="transform.width"]');
+      const height = document.querySelector('[data-inspect="transform.height"]');
+      return width && height && Number(width.value) > 0 && Number(height.value) > 0;
+    }, null, { timeout: 15000 });
+    uiAcceptance.shapeAdded = true;
+    check("ui-shape-added-through-editor", true, "Added and selected a shape using the editor button");
+
+    await page.locator("#previewModeSelect").selectOption("operate");
+    await page.waitForFunction(() => {
+      const box = document.querySelector("#previewSelectionBox");
+      return box && !box.hidden && box.classList.contains("is-operating")
+        && document.querySelector('[data-preview-handle="se"]');
+    }, null, { timeout: 10000 });
+    uiAcceptance.previewOperateMode = true;
+    check("ui-preview-operate-mode", true, "Selection handles are visible in operate mode");
+
+    const readUiTransform = async () => page.evaluate(() => {
+      const read = (key) => {
+        const input = document.querySelector('[data-inspect="transform.' + key + '"]');
+        return input && input.value !== "" ? Number(input.value) : null;
+      };
+      return {
+        x: read("x"), y: read("y"), width: read("width"),
+        height: read("height"), rotation: read("rotation")
+      };
+    });
+    const waitForUiTransform = async (expected, timeout = 8000) => {
+      await page.waitForFunction((target) => {
+        const read = (key) => {
+          const input = document.querySelector('[data-inspect="transform.' + key + '"]');
+          return input && input.value !== "" ? Number(input.value) : null;
+        };
+        return Object.entries(target).every(([key, value]) => {
+          const actual = read(key);
+          return Number.isFinite(actual) && Math.abs(actual - value) < 0.15;
+        });
+      }, expected, { timeout });
+    };
+    const dragPreviewHandle = async (name, dx, dy, modifier = null) => {
+      const handle = page.locator('[data-preview-handle="' + name + '"]');
+      await handle.waitFor({ state: "visible", timeout: 8000 });
+      const rect = await handle.boundingBox();
+      if (!rect) throw new Error("Handle has no visible bounding box: " + name);
+      const start = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      if (modifier) await page.keyboard.down(modifier);
+      try {
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        await page.mouse.move(start.x + dx, start.y + dy, { steps: 5 });
+        await page.mouse.up();
+      } finally {
+        if (modifier) await page.keyboard.up(modifier).catch(() => {});
+      }
+      await page.waitForTimeout(50);
+      return await readUiTransform();
+    };
+
+    const directions = [
+      ["nw", -8, -8, ["x", "y", "width", "height"]],
+      ["n", 0, -8, ["y", "height"]],
+      ["ne", 8, -8, ["y", "width", "height"]],
+      ["e", 8, 0, ["width"]],
+      ["se", 8, 8, ["width", "height"]],
+      ["s", 0, 8, ["height"]],
+      ["sw", -8, 8, ["x", "width", "height"]],
+      ["w", -8, 0, ["x", "width"]]
+    ];
+    for (const [name, dx, dy, expectedKeys] of directions) {
+      const before = await readUiTransform();
+      const after = await dragPreviewHandle(name, dx, dy);
+      const changed = expectedKeys.filter((key) =>
+        Number.isFinite(before[key]) && Number.isFinite(after[key])
+          && Math.abs(after[key] - before[key]) > 0.15
+      );
+      const ok = changed.length === expectedKeys.length;
+      uiAcceptance.resizeDirections.push({ handle: name, ok, changed });
+      check("ui-resize-handle-" + name, ok,
+        "expected=" + expectedKeys.join(",") + "; changed=" + changed.join(","));
+    }
+
+    const shiftBefore = await readUiTransform();
+    const shiftAfter = await dragPreviewHandle("e", 10, 0, "Shift");
+    const shiftRatioBefore = shiftBefore.width / shiftBefore.height;
+    const shiftRatioAfter = shiftAfter.width / shiftAfter.height;
+    const shiftOk = Math.abs(shiftRatioAfter - shiftRatioBefore) <= Math.max(0.015, shiftRatioBefore * 0.015)
+      && Math.abs(shiftAfter.width - shiftBefore.width) > 0.15;
+    uiAcceptance.shiftAspectRatio = {
+      ok: shiftOk, before: shiftRatioBefore, after: shiftRatioAfter
+    };
+    check("ui-shift-preserves-aspect-ratio", shiftOk,
+      "ratio before=" + shiftRatioBefore.toFixed(5) + "; after=" + shiftRatioAfter.toFixed(5));
+
+    const altBefore = await readUiTransform();
+    const altAfter = await dragPreviewHandle("e", 10, 0, "Alt");
+    const centerBefore = altBefore.x + altBefore.width / 2;
+    const centerAfter = altAfter.x + altAfter.width / 2;
+    const altOk = Math.abs(centerAfter - centerBefore) <= 1.5
+      && Math.abs(altAfter.width - altBefore.width) > 0.15;
+    uiAcceptance.altCenterHold = {
+      ok: altOk, centerBefore, centerAfter,
+      widthBefore: altBefore.width, widthAfter: altAfter.width
+    };
+    check("ui-alt-keeps-resize-center", altOk,
+      "center delta=" + (centerAfter - centerBefore).toFixed(3)
+        + "; width " + altBefore.width.toFixed(2) + " -> " + altAfter.width.toFixed(2));
+
+    const rotationBefore = await readUiTransform();
+    await dragPreviewHandle("rotate", 12, 0);
+    const rotationAfter = await readUiTransform();
+    const rotationOk = Math.abs(rotationAfter.rotation - rotationBefore.rotation) > 0.5;
+    uiAcceptance.rotation = {
+      ok: rotationOk, before: rotationBefore.rotation, after: rotationAfter.rotation
+    };
+    check("ui-rotation-handle", rotationOk,
+      "rotation " + rotationBefore.rotation + " -> " + rotationAfter.rotation);
+
+    const cancelBefore = await readUiTransform();
+    const cancelHandle = page.locator('[data-preview-handle="se"]');
+    const cancelRect = await cancelHandle.boundingBox();
+    if (!cancelRect) throw new Error("SE handle unavailable for Escape cancellation");
+    const cancelPoint = {
+      x: cancelRect.x + cancelRect.width / 2,
+      y: cancelRect.y + cancelRect.height / 2
+    };
+    await page.mouse.move(cancelPoint.x, cancelPoint.y);
+    await page.mouse.down();
+    await page.mouse.move(cancelPoint.x + 12, cancelPoint.y + 9, { steps: 4 });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await waitForUiTransform(cancelBefore);
+    const cancelAfter = await readUiTransform();
+    const cancelOk = ["x", "y", "width", "height", "rotation"].every((key) =>
+      Math.abs(cancelAfter[key] - cancelBefore[key]) < 0.15
+    );
+    uiAcceptance.escapeCancel = { ok: cancelOk };
+    check("ui-escape-cancels-transform", cancelOk,
+      "transform restored to the pre-drag values");
+
+    const historyBefore = await readUiTransform();
+    const historyAfter = await dragPreviewHandle("se", 10, 7);
+    const historyChanged = Math.abs(historyAfter.width - historyBefore.width) > 0.15
+      || Math.abs(historyAfter.height - historyBefore.height) > 0.15;
+    if (!historyChanged) throw new Error("Could not create a transform history entry");
+    const undo = page.locator("#undoBtn");
+    const redo = page.locator("#redoBtn");
+    await undo.waitFor({ state: "visible", timeout: 8000 });
+    if (await undo.isDisabled()) throw new Error("Undo button remained disabled after a UI transform");
+    await undo.click();
+    await waitForUiTransform(historyBefore);
+    const undone = await readUiTransform();
+    const undoOk = ["x", "y", "width", "height", "rotation"].every((key) =>
+      Math.abs(undone[key] - historyBefore[key]) < 0.15
+    );
+    if (await redo.isDisabled()) throw new Error("Redo button remained disabled after Undo");
+    await redo.click();
+    await waitForUiTransform(historyAfter);
+    const redone = await readUiTransform();
+    const redoOk = ["x", "y", "width", "height", "rotation"].every((key) =>
+      Math.abs(redone[key] - historyAfter[key]) < 0.15
+    );
+    const historyOk = undoOk && redoOk;
+    uiAcceptance.undoRedo = { ok: historyOk, undo: undoOk, redo: redoOk };
+    check("ui-undo-redo-buttons", historyOk,
+      "Undo=" + undoOk + "; Redo=" + redoOk);
+    uiAcceptance.status = checks.filter((item) => item.id.startsWith("ui-") && !item.ok).length === 0
+      ? "passed" : "failed";
+  } catch (error) {
+    const detail = String(error?.message || error);
+    check("ui-interaction-workflow", false, detail);
+    uiAcceptance.status = "failed";
+    uiAcceptance.error = detail.slice(0, 1200);
+  }
 
   await page.waitForTimeout(500);
   check("no-page-exceptions", pageErrors.length === 0, pageErrors.slice(0, 5).join(" | ") || "0 page errors");
@@ -386,16 +603,16 @@ async function main() {
       elapsedMs: reloadProbe.elapsedMs || null,
       evidenceLevel: reloadProbe.evidenceLevel || null
     } : null,
+    uiAcceptance,
+    verifiedExportFormats,
+    mp4ExportStatus: exportFormats.find((item) => item.format === "mp4")?.status || "not-reported",
     runtime: { pageErrors, consoleErrors, consoleWarnings },
     checks,
     failures,
     overall: failures.length === 0 ? "passed" : "failed",
     manualAcceptanceStillRequired: [
-      "実UIでのポインター操作と8方向ハンドルのドラッグ",
-      "Shift/Altを押しながらの実操作とキャンセル操作",
-      "実アプリ画面でのUndo/Redoボタン操作",
       "物理的な別タブ・ブラウザー完全再起動",
-      "MP4/WebMファイルの外部プレーヤー再生確認",
+      "MP4/WebMファイルのOS外部プレーヤー再生確認",
       "Firefox/Safari相当ブラウザーでの確認"
     ]
   };
