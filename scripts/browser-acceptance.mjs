@@ -294,20 +294,27 @@ async function main() {
     undoRedo: null
   };
   try {
+    page.setDefaultTimeout(15000);
+    page.setDefaultNavigationTimeout(30000);
+    console.log("[ui] begin project creation");
     await page.locator("#hubCreateProjectBtn").waitFor({ state: "visible", timeout: 15000 });
-    await page.locator("#hubCreateProjectBtn").click();
+    await page.locator("#hubCreateProjectBtn").click({ timeout: 15000 });
+    console.log("[ui] project dialog opened");
     await page.locator("#newProjectModal").waitFor({ state: "visible", timeout: 10000 });
     const testProjectName = "CI UI Acceptance " + String(process.env.GITHUB_RUN_ID || Date.now());
     await page.locator("#newProjectName").fill(testProjectName);
     await page.locator('input[name="newProjectMode"][value="empty"]').check();
-    await page.locator("#confirmNewProject").click();
+    await page.locator("#confirmNewProject").click({ timeout: 15000 });
+    console.log("[ui] project creation submitted");
     await page.locator("#newProjectModal").waitFor({ state: "hidden", timeout: 30000 });
     await page.locator("#app").waitFor({ state: "visible", timeout: 30000 });
     await page.locator("#addShape").waitFor({ state: "visible", timeout: 15000 });
+    console.log("[ui] editor ready");
     uiAcceptance.projectCreated = true;
     check("ui-project-created-through-dialog", true, "Created an isolated empty project through the project hub UI");
 
-    await page.locator("#addShape").click();
+    await page.locator("#addShape").click({ timeout: 15000 });
+    console.log("[ui] shape created");
     await page.locator('[data-inspect="transform.width"]').waitFor({ state: "visible", timeout: 15000 });
     await page.waitForFunction(() => {
       const width = document.querySelector('[data-inspect="transform.width"]');
@@ -317,7 +324,7 @@ async function main() {
     uiAcceptance.shapeAdded = true;
     check("ui-shape-added-through-editor", true, "Added and selected a shape using the editor button");
 
-    await page.locator("#previewModeSelect").selectOption("operate");
+    await page.locator("#previewModeSelect").selectOption("operate", { timeout: 10000 });
     await page.waitForFunction(() => {
       const box = document.querySelector("#previewSelectionBox");
       return box && !box.hidden && box.classList.contains("is-operating")
@@ -378,6 +385,7 @@ async function main() {
       ["w", -8, 0, ["x", "width"]]
     ];
     for (const [name, dx, dy, expectedKeys] of directions) {
+      console.log("[ui] drag handle " + name);
       const before = await readUiTransform();
       const after = await dragPreviewHandle(name, dx, dy);
       const changed = expectedKeys.filter((key) =>
@@ -390,6 +398,7 @@ async function main() {
         "expected=" + expectedKeys.join(",") + "; changed=" + changed.join(","));
     }
 
+    console.log("[ui] modifier tests");
     const shiftBefore = await readUiTransform();
     const shiftAfter = await dragPreviewHandle("e", 10, 0, "Shift");
     const shiftRatioBefore = shiftBefore.width / shiftBefore.height;
@@ -416,6 +425,7 @@ async function main() {
       "center delta=" + (centerAfter - centerBefore).toFixed(3)
         + "; width " + altBefore.width.toFixed(2) + " -> " + altAfter.width.toFixed(2));
 
+    console.log("[ui] rotation test");
     const rotationBefore = await readUiTransform();
     await dragPreviewHandle("rotate", 12, 0);
     const rotationAfter = await readUiTransform();
@@ -426,6 +436,7 @@ async function main() {
     check("ui-rotation-handle", rotationOk,
       "rotation " + rotationBefore.rotation + " -> " + rotationAfter.rotation);
 
+    console.log("[ui] Escape cancellation test");
     const cancelBefore = await readUiTransform();
     const cancelHandle = page.locator('[data-preview-handle="se"]');
     const cancelRect = await cancelHandle.boundingBox();
@@ -448,6 +459,7 @@ async function main() {
     check("ui-escape-cancels-transform", cancelOk,
       "transform restored to the pre-drag values");
 
+    console.log("[ui] Undo/Redo test");
     const historyBefore = await readUiTransform();
     const historyAfter = await dragPreviewHandle("se", 10, 7);
     const historyChanged = Math.abs(historyAfter.width - historyBefore.width) > 0.15
@@ -457,14 +469,14 @@ async function main() {
     const redo = page.locator("#redoBtn");
     await undo.waitFor({ state: "visible", timeout: 8000 });
     if (await undo.isDisabled()) throw new Error("Undo button remained disabled after a UI transform");
-    await undo.click();
+    await undo.click({ timeout: 10000 });
     await waitForUiTransform(historyBefore);
     const undone = await readUiTransform();
     const undoOk = ["x", "y", "width", "height", "rotation"].every((key) =>
       Math.abs(undone[key] - historyBefore[key]) < 0.15
     );
     if (await redo.isDisabled()) throw new Error("Redo button remained disabled after Undo");
-    await redo.click();
+    await redo.click({ timeout: 10000 });
     await waitForUiTransform(historyAfter);
     const redone = await readUiTransform();
     const redoOk = ["x", "y", "width", "height", "rotation"].every((key) =>
@@ -474,10 +486,12 @@ async function main() {
     uiAcceptance.undoRedo = { ok: historyOk, undo: undoOk, redo: redoOk };
     check("ui-undo-redo-buttons", historyOk,
       "Undo=" + undoOk + "; Redo=" + redoOk);
+    console.log("[ui] interaction tests complete");
     uiAcceptance.status = checks.filter((item) => item.id.startsWith("ui-") && !item.ok).length === 0
       ? "passed" : "failed";
   } catch (error) {
     const detail = String(error?.message || error);
+    console.error("[ui] failed: " + detail);
     check("ui-interaction-workflow", false, detail);
     uiAcceptance.status = "failed";
     uiAcceptance.error = detail.slice(0, 1200);
