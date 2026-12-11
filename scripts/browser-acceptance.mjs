@@ -317,18 +317,45 @@ async function main() {
         && overlay && overlay.hidden === true
         && shell && shell.inert === false;
     }, null, { timeout: 90000 });
-    const openProjectButton = uiPage.locator("#hubProjectList [data-open-project]").first();
+    const openProjectButton = uiPage.locator("#hubRecentProject [data-open-project]");
     await openProjectButton.waitFor({ state: "visible", timeout: 30000 });
     await openProjectButton.scrollIntoViewIfNeeded();
     await uiPage.waitForFunction(() => {
-      const button = document.querySelector("#hubProjectList [data-open-project]");
+      const button = document.querySelector("#hubRecentProject [data-open-project]");
       if (!button) return false;
       const rect = button.getBoundingClientRect();
       const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
       return top === button || button.contains(top);
     }, null, { timeout: 30000 });
-    console.log("[ui] startup sample project is available; opening it");
+    console.log("[ui] startup sample project is available; opening via continue-working control");
     await openProjectButton.click({ timeout: 15000 });
+    const openState = await uiPage.waitForFunction(() => {
+      const app = document.querySelector("#app");
+      const overlay = document.querySelector("#appLoadingOverlay");
+      if (document.body.dataset.appView === "editor" && app && !app.hidden) {
+        return {
+          appView: document.body.dataset.appView,
+          loadingHidden: overlay?.hidden === true,
+          appHidden: app.hidden,
+          toast: document.querySelector("#toast")?.textContent || ""
+        };
+      }
+      return false;
+    }, null, { timeout: 60000 }).catch(async error => {
+      const state = await uiPage.evaluate(() => ({
+        appView: document.body.dataset.appView,
+        appHidden: document.querySelector("#app")?.hidden ?? null,
+        loading: (() => {
+          const el = document.querySelector("#appLoadingOverlay");
+          return el ? { hidden: el.hidden, busy: el.getAttribute("aria-busy"), label: document.querySelector("#appLoadingStageDetail")?.textContent || "" } : null;
+        })(),
+        toast: document.querySelector("#toast")?.textContent || "",
+        projectName: document.querySelector("#projectName")?.value || "",
+        projectButtons: [...document.querySelectorAll("#hubRecentProject [data-open-project], #hubProjectList [data-open-project]")].map(b => ({id:b.dataset.openProject,text:b.textContent.trim()}))
+      }));
+      throw new Error(String(error?.message||error) + " | state=" + JSON.stringify(state));
+    });
+    console.log("[ui] editor transition started " + JSON.stringify(openState));
     await uiPage.locator("#app").waitFor({ state: "visible", timeout: 30000 });
     // Project opening uses a blocking AppLoading overlay and temporarily marks
     // applicationShell inert. Visibility of #app alone is not an input-ready signal.
